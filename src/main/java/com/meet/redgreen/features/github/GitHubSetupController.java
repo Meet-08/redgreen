@@ -89,7 +89,8 @@ public class GitHubSetupController {
                         repo.id(),
                         repo.fullName(),
                         repo.defaultBranch(),
-                        repo.isPrivate()
+                        repo.isPrivate(),
+                        repo.canPush()
                 ))
                 .toList();
     }

@@ -1,0 +1,186 @@
+package com.meet.redgreen.features.ui;
+
+import com.meet.redgreen.features.auth.SessionPrincipal;
+import com.meet.redgreen.features.auth.SessionPrincipal.AuthMethod;
+import com.meet.redgreen.features.projects.ProjectDtos.ProjectSummary;
+import com.meet.redgreen.features.ui.UiController.InstallationOption;
+import gg.jte.ContentType;
+import gg.jte.TemplateEngine;
+import gg.jte.output.StringOutput;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class UiTemplateTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-30T15:00:00Z");
+
+    private final TemplateEngine engine = TemplateEngine.createPrecompiled(ContentType.Html);
+
+    @Test
+    void loginPageRendersSnowWhiteThemeAndEscapesErrorMessage() {
+        StringOutput output = new StringOutput();
+        engine.render("pages/login.jte", Map.of(
+                "errorMessage", "GitHub sign-in was cancelled.",
+                "themes", UiThemes.ALL,
+                "defaultTheme", UiThemes.DEFAULT_THEME_ID,
+                "allowedThemesCsv", UiThemes.ALLOWED_IDS_CSV
+        ), output);
+
+        String html = output.toString();
+        assertThat(html)
+                .contains("data-theme=\"snow\"")
+                .contains("data-rg-themes=\"snow,crimson-moon\"")
+                .contains("data-theme-select")
+                .contains("Snow White")
+                .contains("Crimson Moon")
+                .contains("value=\"crimson-moon\"")
+                .contains("/api/v1/auth/github/login")
+                .contains("/images/login-hero.jpg")
+                .contains("GitHub sign-in was cancelled.");
+    }
+
+    @Test
+    void dashboardRendersProjectsTableAndEscapesUserContent() {
+        UUID userId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        SessionPrincipal user = new SessionPrincipal(
+                userId, 101L, "alice", "Alice", "alice@acme.com", null, NOW,
+                UUID.randomUUID(), NOW, NOW.plus(Duration.ofDays(30)), AuthMethod.COOKIE
+        );
+        ProjectSummary project = new ProjectSummary(
+                projectId,
+                "orders-api-a1b2c3d4",
+                "<script>alert(1)</script> Orders API",
+                "rg_live_a1b2c3d4",
+                UUID.randomUUID(),
+                77L,
+                "acme/orders-api",
+                "develop",
+                "alice@acme.com",
+                "rg_orders_api_a1b2c3d4",
+                true,
+                userId,
+                NOW,
+                NOW
+        );
+
+        StringOutput output = new StringOutput();
+        engine.render("pages/dashboard.jte", Map.of(
+                "user", user,
+                "projects", List.of(project),
+                "activeNav", "dashboard",
+                "themes", UiThemes.ALL,
+                "defaultTheme", UiThemes.DEFAULT_THEME_ID,
+                "allowedThemesCsv", UiThemes.ALLOWED_IDS_CSV
+        ), output);
+
+        String html = output.toString();
+        assertThat(html)
+                .contains("data-theme=\"snow\"")
+                .contains("acme/orders-api")
+                .contains("rg_live_a1b2c3d4")
+                .contains("data-setup-stream=\"rg_orders_api_a1b2c3d4\"")
+                .contains("data-rotate-id=\"" + projectId + "\"")
+                .contains("data-rotate-stream=\"rg_orders_api_a1b2c3d4\"")
+                .contains("data-deactivate-id=\"" + projectId + "\"")
+                .doesNotContain("data-delete-id=\"" + projectId + "\"")
+                .doesNotContain("<script>alert(1)</script>")
+                .contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+                .contains("id=\"setup-dialog\"")
+                .contains("id=\"rotate-confirm-dialog\"")
+                .contains("id=\"deactivate-confirm-dialog\"")
+                .contains("id=\"delete-confirm-dialog\"")
+                .contains("id=\"key-reveal-dialog\"");
+    }
+
+    @Test
+    void dashboardShowsDeleteButtonOnlyForInactiveProjects() {
+        UUID userId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        SessionPrincipal user = new SessionPrincipal(
+                userId, 101L, "alice", "Alice", "alice@acme.com", null, NOW,
+                UUID.randomUUID(), NOW, NOW.plus(Duration.ofDays(30)), AuthMethod.COOKIE
+        );
+        ProjectSummary inactive = new ProjectSummary(
+                projectId, "old-api-a1b2c3d4", "Old API", "rg_live_a1b2c3d4",
+                UUID.randomUUID(), 88L, "acme/old-api", "main", "alice@acme.com",
+                "rg_old_api_a1b2c3d4", false, userId, NOW, NOW
+        );
+
+        StringOutput output = new StringOutput();
+        engine.render("pages/dashboard.jte", Map.of(
+                "user", user,
+                "projects", List.of(inactive),
+                "activeNav", "dashboard",
+                "themes", UiThemes.ALL,
+                "defaultTheme", UiThemes.DEFAULT_THEME_ID,
+                "allowedThemesCsv", UiThemes.ALLOWED_IDS_CSV
+        ), output);
+
+        assertThat(output.toString())
+                .contains("data-delete-id=\"" + projectId + "\"")
+                .doesNotContain("data-rotate-id=\"" + projectId + "\"")
+                .doesNotContain("data-deactivate-id=\"" + projectId + "\"");
+    }
+
+    @Test
+    void newProjectPagePreselectsInstallationAndDisablesSuspended() {
+        UUID userId = UUID.randomUUID();
+        UUID activeUuid = UUID.randomUUID();
+        UUID suspendedUuid = UUID.randomUUID();
+        SessionPrincipal user = new SessionPrincipal(
+                userId, 101L, "alice", "Alice", "alice@acme.com", null, NOW,
+                UUID.randomUUID(), NOW, NOW.plus(Duration.ofDays(30)), AuthMethod.COOKIE
+        );
+        List<InstallationOption> installations = List.of(
+                new InstallationOption(activeUuid, 555L, "acme", "ORGANIZATION", "ACTIVE",
+                        "https://github.com/organizations/acme/settings/installations/555"),
+                new InstallationOption(suspendedUuid, 666L, "old-org", "ORGANIZATION", "SUSPENDED",
+                        "https://github.com/organizations/old-org/settings/installations/666")
+        );
+
+        StringOutput output = new StringOutput();
+        engine.render("pages/project-new.jte", Map.of(
+                "user", user,
+                "installations", installations,
+                "selectedInstallationUuid", activeUuid.toString(),
+                "installAppUrl", "https://github.com/apps/redgreen-app/installations/new",
+                "activeNav", "connect",
+                "themes", UiThemes.ALL,
+                "defaultTheme", UiThemes.DEFAULT_THEME_ID,
+                "allowedThemesCsv", UiThemes.ALLOWED_IDS_CSV
+        ), output);
+
+        String html = output.toString();
+        assertThat(html)
+                .containsPattern("value=\"" + activeUuid + "\"[^>]*selected")
+                .containsPattern("value=\"" + suspendedUuid + "\"[^>]*disabled")
+                .contains("data-manage-url=\"https://github.com/organizations/acme/settings/installations/555\"")
+                .contains("https://github.com/apps/redgreen-app/installations/new")
+                .contains("value=\"alice@acme.com\"")
+                .contains("id=\"connect-project-form\"")
+                .contains("id=\"key-reveal-dialog\"");
+    }
+
+    @Test
+    void setupPendingPageRendersCleanly() {
+        StringOutput output = new StringOutput();
+        engine.render("pages/setup-pending.jte", Map.of(
+                "themes", UiThemes.ALL,
+                "defaultTheme", UiThemes.DEFAULT_THEME_ID,
+                "allowedThemesCsv", UiThemes.ALLOWED_IDS_CSV
+        ), output);
+
+        assertThat(output.toString())
+                .contains("data-theme=\"snow\"")
+                .contains("Installation requested")
+                .contains("href=\"/dashboard\"");
+    }
+}

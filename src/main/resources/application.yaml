@@ -21,6 +21,7 @@ spring:
 app:
   github:
     app-id: ${GITHUB_APP_ID}
+    app-slug: ${GITHUB_APP_SLUG:}
     client-id: ${GITHUB_CLIENT_ID}
     client-secret: ${GITHUB_CLIENT_SECRET}
     webhook-secret: ${GITHUB_WEBHOOK_SECRET}
@@ -36,3 +37,8 @@ app:
     ttl: ${APP_SESSION_TTL:30d}
     sliding-threshold: ${APP_SESSION_SLIDING_THRESHOLD:15d}
     max-age: ${APP_SESSION_MAX_AGE:90d}
+
+gg:
+  jte:
+    development-mode: ${JTE_DEV_MODE:false}
+    use-precompiled-templates: ${JTE_PRECOMPILED:true}

@@ -72,12 +72,34 @@ public class SecurityConfig {
                                 "/webhooks/github",
                                 "/api/v1/errors",
                                 "/api/v1/approvals/**",
-                                "/actuator/health"
+                                "/actuator/health",
+                                "/login",
+                                "/setup/pending",
+                                "/css/**",
+                                "/js/**",
+                                "/images/**",
+                                "/favicon.svg",
+                                "/favicon.ico"
                         ).permitAll()
                         .anyRequest().authenticated()
                 )
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, authException) -> {
+                            String uri = request.getRequestURI();
+                            String contextPath = request.getContextPath();
+                            if (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath)) {
+                                uri = uri.substring(contextPath.length());
+                            }
+                            String accept = request.getHeader("Accept");
+                            boolean isBrowserPage = "GET".equalsIgnoreCase(request.getMethod())
+                                    && !uri.startsWith("/api/")
+                                    && !uri.startsWith("/webhooks/")
+                                    && accept != null
+                                    && accept.contains(MediaType.TEXT_HTML_VALUE);
+                            if (isBrowserPage) {
+                                response.sendRedirect("/login");
+                                return;
+                            }
                             response.setStatus(unauthorized.status().value());
                             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
                             response.setCharacterEncoding(StandardCharsets.UTF_8.name());

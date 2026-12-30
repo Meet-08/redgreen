@@ -75,12 +75,26 @@ public final class GitHubDtos {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
+    public record GitHubRepositoryPermissions(
+            Boolean admin,
+            Boolean maintain,
+            Boolean push,
+            Boolean triage,
+            Boolean pull
+    ) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record GitHubRepository(
             long id,
             @JsonProperty("full_name") String fullName,
             @JsonProperty("default_branch") String defaultBranch,
-            @JsonProperty("private") boolean isPrivate
+            @JsonProperty("private") boolean isPrivate,
+            GitHubRepositoryPermissions permissions
     ) {
+        public boolean canPush() {
+            return permissions != null && Boolean.TRUE.equals(permissions.push());
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -94,7 +108,8 @@ public final class GitHubDtos {
             long githubRepoId,
             String fullName,
             String defaultBranch,
-            boolean isPrivate
+            boolean isPrivate,
+            boolean canPush
     ) {
     }
 

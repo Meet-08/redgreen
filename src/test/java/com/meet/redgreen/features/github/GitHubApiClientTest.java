@@ -31,7 +31,7 @@ class GitHubApiClientTest {
         AppProperties properties = new AppProperties(
                 new AppProperties.GitHub(
                         42L, "client-id", "client-secret", "webhook-secret",
-                        null, "dummy", "https://api.github.com", "https://github.com"
+                        null, "dummy", "https://api.github.com", "https://github.com", "redgreen-app"
                 ),
                 "http://localhost:8080",
                 "http://localhost:3000",

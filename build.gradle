@@ -2,6 +2,7 @@ plugins {
     id 'java'
     id 'org.springframework.boot' version '4.2.1'
     id 'io.spring.dependency-management' version '1.1.7'
+    id 'gg.jte.gradle' version '3.2.5'
 }
 
 group = 'com.meet'
@@ -20,6 +21,7 @@ repositories {
 
 ext {
     set('springAiVersion', "2.1.1")
+    set('jteVersion', "3.2.5")
 }
 
 dependencies {
@@ -28,6 +30,8 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-mail'
     implementation 'org.springframework.boot:spring-boot-starter-security'
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation "gg.jte:jte-spring-boot-starter-4:${jteVersion}"
+    implementation "gg.jte:jte:${jteVersion}"
     implementation 'org.springframework.ai:spring-ai-starter-model-openai'
     implementation 'org.springframework.experimental.ai:spring-ai-agent:0.8.1'
     compileOnly 'org.projectlombok:lombok'
@@ -47,6 +51,10 @@ dependencyManagement {
     imports {
         mavenBom "org.springframework.ai:spring-ai-bom:${springAiVersion}"
     }
+}
+
+jte {
+    generate()
 }
 
 tasks.named('test') {

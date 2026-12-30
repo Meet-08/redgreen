@@ -44,7 +44,14 @@ public class SessionAuthFilter extends OncePerRequestFilter {
             PathPatternParser.defaultInstance.parse("/webhooks/github"),
             PathPatternParser.defaultInstance.parse("/api/v1/errors"),
             PathPatternParser.defaultInstance.parse("/api/v1/approvals/**"),
-            PathPatternParser.defaultInstance.parse("/actuator/health")
+            PathPatternParser.defaultInstance.parse("/actuator/health"),
+            PathPatternParser.defaultInstance.parse("/login"),
+            PathPatternParser.defaultInstance.parse("/setup/pending"),
+            PathPatternParser.defaultInstance.parse("/css/**"),
+            PathPatternParser.defaultInstance.parse("/js/**"),
+            PathPatternParser.defaultInstance.parse("/images/**"),
+            PathPatternParser.defaultInstance.parse("/favicon.svg"),
+            PathPatternParser.defaultInstance.parse("/favicon.ico")
     );
 
     private final SessionRepository sessionRepository;

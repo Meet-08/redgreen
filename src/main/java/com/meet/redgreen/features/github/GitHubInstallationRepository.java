@@ -50,4 +50,12 @@ public interface GitHubInstallationRepository extends ListCrudRepository<GitHubI
               AND status <> 'DELETED'
             """)
     int updateStatusIfNotDeleted(@Param("installationId") long installationId, @Param("status") String status);
+
+    @Modifying
+    @Query("""
+            DELETE FROM user_github_installations
+            WHERE user_id = :userId
+              AND installation_id = :installationUuid
+            """)
+    int deleteUserLink(@Param("userId") UUID userId, @Param("installationUuid") UUID installationUuid);
 }

@@ -50,7 +50,7 @@ class SessionAuthFilterTest {
         properties = new AppProperties(
                 new AppProperties.GitHub(
                         1L, "cid", "csec", "wsec",
-                        null, "dummy", "https://api.github.com", "https://github.com"
+                        null, "dummy", "https://api.github.com", "https://github.com", "redgreen-app"
                 ),
                 "http://localhost:8080",
                 "http://localhost:3000",
