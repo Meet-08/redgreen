@@ -30,7 +30,7 @@ app:
     api-base-url: ${GITHUB_API_BASE_URL:https://api.github.com}
     oauth-base-url: ${GITHUB_OAUTH_BASE_URL:https://github.com}
   backend-base-url: ${BACKEND_BASE_URL:http://localhost:8080}
-  frontend-url: ${FRONTEND_URL:http://localhost:3000}
+  frontend-url: ${FRONTEND_URL:${BACKEND_BASE_URL:http://localhost:8080}}
   cookie-secure: ${APP_COOKIE_SECURE:true}
   token-encryption-key: ${APP_TOKEN_ENCRYPTION_KEY}
   session:

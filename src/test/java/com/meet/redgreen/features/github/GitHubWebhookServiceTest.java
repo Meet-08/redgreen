@@ -7,6 +7,7 @@ import com.meet.redgreen.features.projects.ProjectJdbcRepository;
 import com.meet.redgreen.util.CryptoUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -22,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -132,7 +134,9 @@ class GitHubWebhookServiceTest {
         UUID internalUuid = store.findByInstallationId(500L).orElseThrow().id();
 
         service.handleWebhook("installation", sign(deleted), deleted);
-        verify(projectJdbcRepository).deactivateByInstallationId(internalUuid);
+        InOrder order = inOrder(projectJdbcRepository);
+        order.verify(projectJdbcRepository).lockInstallationForProjects(internalUuid);
+        order.verify(projectJdbcRepository).deactivateByInstallationId(internalUuid);
     }
 
     @Test
@@ -174,7 +178,10 @@ class GitHubWebhookServiceTest {
                 """.getBytes(StandardCharsets.UTF_8);
         service.handleWebhook("installation_repositories", sign(removed), removed);
 
-        verify(projectJdbcRepository).deactivateByInstallationIdAndRepoIds(internalUuid, List.of(10L, 20L));
+        InOrder order = inOrder(projectJdbcRepository);
+        order.verify(projectJdbcRepository).lockInstallationForProjects(internalUuid);
+        order.verify(projectJdbcRepository).bumpRepoRemovalVersion(internalUuid);
+        order.verify(projectJdbcRepository).deactivateByInstallationIdAndRepoIds(internalUuid, List.of(10L, 20L));
     }
 
     @Test

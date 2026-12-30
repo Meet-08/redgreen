@@ -349,10 +349,33 @@
     const btn = event.target.closest?.('[data-logout-btn]');
     if (!btn) return;
     btn.disabled = true;
+    const banner = document.getElementById('dashboard-banner') || document.getElementById('connect-banner');
+    hideBanner(banner);
+    let succeeded = false;
     try {
-      await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'same-origin' });
-    } finally {
+      const res = await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      if (!res.ok) {
+        const err = await readErrorJson(res);
+        showBanner(banner, err.error || 'Could not sign out. Please try again.');
+        return;
+      }
+      succeeded = true;
       window.location.assign('/login');
+    } catch {
+      showBanner(banner, 'Network error while signing out. Please try again.');
+    } finally {
+      if (!succeeded) {
+        btn.disabled = false;
+        const menu = document.getElementById('site-menu');
+        if (menu?.matches?.(':popover-open') && typeof menu.hidePopover === 'function') {
+          try {
+            menu.hidePopover();
+          } catch {
+            // Ignore if already closed
+          }
+        }
+        banner?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      }
     }
   });
 
@@ -563,6 +586,8 @@
     let loadedRepos = [];
     let selectedRepoId = null;
     let userEditedName = false;
+    let activeRepoController = null;
+    let repoRequestSeq = 0;
 
     nameInput?.addEventListener('input', () => {
       userEditedName = nameInput.value.trim().length > 0;
@@ -656,6 +681,12 @@
     }
 
     async function loadReposForInstallation(installationUuid) {
+      const requestId = ++repoRequestSeq;
+      if (activeRepoController) {
+        activeRepoController.abort();
+        activeRepoController = null;
+      }
+
       loadedRepos = [];
       selectedRepoId = null;
       if (submitBtn) submitBtn.disabled = true;
@@ -668,16 +699,20 @@
         return;
       }
 
+      const controller = new AbortController();
+      activeRepoController = controller;
       if (repoStatus) repoStatus.textContent = 'Loading repositories from GitHub…';
       if (repoList) repoList.replaceChildren();
 
       try {
         const res = await fetch(
           `/api/v1/github/installations/${encodeURIComponent(installationUuid)}/repositories`,
-          { credentials: 'same-origin' }
+          { credentials: 'same-origin', signal: controller.signal }
         );
+        if (requestId !== repoRequestSeq) return;
         if (!res.ok) {
           const err = await readErrorJson(res);
+          if (requestId !== repoRequestSeq) return;
           if (repoStatus) repoStatus.textContent = '';
           if (res.status === 401 && err.code === 'GITHUB_REAUTH_REQUIRED') {
             showReauthBanner(banner);
@@ -686,15 +721,22 @@
           }
           return;
         }
-        loadedRepos = await res.json();
+        const repos = await res.json();
+        if (requestId !== repoRequestSeq) return;
+        loadedRepos = repos;
         const pushable = loadedRepos.filter((r) => r.canPush).length;
         if (repoStatus) {
           repoStatus.textContent = `${loadedRepos.length} repositories found (${pushable} with push access).`;
         }
         renderRepos();
-      } catch {
+      } catch (err) {
+        if (err?.name === 'AbortError' || requestId !== repoRequestSeq) return;
         if (repoStatus) repoStatus.textContent = '';
         showBanner(banner, 'Network error while fetching repositories from GitHub.');
+      } finally {
+        if (activeRepoController === controller) {
+          activeRepoController = null;
+        }
       }
     }
 

@@ -11,10 +11,12 @@ import com.meet.redgreen.features.projects.ProjectDtos.CreateProjectRequest;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectCreatedResponse;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectSummary;
 import com.meet.redgreen.features.projects.ProjectDtos.RotateKeyResponse;
+import com.meet.redgreen.features.projects.ProjectJdbcRepository.LinkedInstallationState;
 import com.meet.redgreen.util.CryptoUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Locale;
@@ -36,6 +38,7 @@ public class ProjectService {
     static final int API_KEY_SECRET_BYTES = 32;
     static final int SUFFIX_RANDOM_BYTES = 4; // 8 lowercase hex chars
 
+    private static final int MAX_CREATE_ATTEMPTS = 2;
     private static final String API_KEY_PREFIX_TAG = "rg_live_";
     private static final String STREAM_PREFIX = "rg_";
     private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-z0-9]+(?:-[a-z0-9]+)*$");
@@ -49,6 +52,7 @@ public class ProjectService {
     private final GitHubInstallationRepository installationRepository;
     private final GitHubUserTokenService gitHubUserTokenService;
     private final GitHubApiClient gitHubApiClient;
+    private final TransactionTemplate transactionTemplate;
 
     public ProjectCreatedResponse createProject(SessionPrincipal principal, CreateProjectRequest request) {
         if (request == null) {
@@ -65,37 +69,57 @@ public class ProjectService {
         String requestedSlug = validateOptionalSlug(request.slug());
         String requestedName = validateOptionalName(request.name());
 
-        InstallationRecord installation = loadActiveLinkedInstallation(principal.userId(), request.installationId());
-        GitHubRepository repo = verifyRepoPushAccess(principal, installation, request.githubRepoId());
+        for (int attempt = 0; attempt < MAX_CREATE_ATTEMPTS; attempt++) {
+            InstallationRecord installation = loadActiveLinkedInstallation(principal.userId(), request.installationId());
+            long snapshotVersion = requireActiveInstallationState(principal.userId(), installation.id())
+                    .repoRemovalVersion();
 
-        String repoFullName = validateRepoFullName(repo);
-        String defaultBranch = validateDefaultBranch(repo);
+            GitHubRepository repo = verifyRepoPushAccess(principal, installation, request.githubRepoId());
+            String repoFullName = validateRepoFullName(repo);
+            String defaultBranch = validateDefaultBranch(repo);
 
-        if (projectRepository.existsByGithubRepoId(repo.id())) {
-            throw new AppException.Conflict("Repository is already connected as a project");
+            String name = requestedName != null ? requestedName : deriveNameFromRepo(repoFullName);
+            String slug = requestedSlug != null ? requestedSlug : generateSlug(name);
+            String openobserveStream = generateOpenObserveStream(name);
+            GeneratedApiKey generatedKey = generateApiKey();
+
+            ProjectCreatedResponse createdResponse = transactionTemplate.execute(status -> {
+                projectJdbcRepository.lockInstallationForProjects(installation.id());
+                LinkedInstallationState currentState =
+                        requireActiveInstallationState(principal.userId(), installation.id());
+                if (currentState.repoRemovalVersion() != snapshotVersion) {
+                    return null;
+                }
+                if (projectRepository.existsByGithubRepoId(repo.id())) {
+                    throw new AppException.Conflict("Repository is already connected as a project");
+                }
+                ProjectSummary created = projectJdbcRepository.insertProject(
+                        slug,
+                        name,
+                        generatedKey.prefix(),
+                        generatedKey.hash(),
+                        installation.id(),
+                        repo.id(),
+                        repoFullName,
+                        defaultBranch,
+                        alertEmail,
+                        openobserveStream,
+                        principal.userId()
+                );
+                return new ProjectCreatedResponse(created, generatedKey.plaintextKey());
+            });
+
+            if (createdResponse != null) {
+                ProjectSummary created = createdResponse.project();
+                log.info("Created project id={} repo={} defaultBranch={} prefix={}",
+                        created.id(), created.repoFullName(), created.defaultBranch(), created.apiKeyPrefix());
+                return createdResponse;
+            }
+            log.info("Retrying project creation after concurrent repository removal for installationUuid={} repoId={}",
+                    installation.id(), repo.id());
         }
 
-        String name = requestedName != null ? requestedName : deriveNameFromRepo(repoFullName);
-        String slug = requestedSlug != null ? requestedSlug : generateSlug(name);
-        String openobserveStream = generateOpenObserveStream(name);
-        GeneratedApiKey generatedKey = generateApiKey();
-
-        ProjectSummary created = projectJdbcRepository.insertProject(
-                slug,
-                name,
-                generatedKey.prefix(),
-                generatedKey.hash(),
-                installation.id(),
-                repo.id(),
-                repoFullName,
-                defaultBranch,
-                alertEmail,
-                openobserveStream,
-                principal.userId()
-        );
-        log.info("Created project id={} repo={} defaultBranch={} prefix={}",
-                created.id(), created.repoFullName(), created.defaultBranch(), created.apiKeyPrefix());
-        return new ProjectCreatedResponse(created, generatedKey.plaintextKey());
+        throw new AppException.Conflict("Repository access changed while connecting; please try again");
     }
 
     /**
@@ -167,6 +191,19 @@ public class ProjectService {
             throw new AppException.Conflict("Deactivate the project before deleting it");
         }
         log.info("Deleted inactive project id={} repo={}", project.id(), project.repoFullName());
+    }
+
+    private LinkedInstallationState requireActiveInstallationState(UUID userId, UUID installationUuid) {
+        LinkedInstallationState state = projectJdbcRepository
+                .findLinkedInstallationState(userId, installationUuid)
+                .orElseThrow(() -> new AppException.NotFound("Installation"));
+        if (GitHubInstallationRepository.STATUS_SUSPENDED.equals(state.status())) {
+            throw new AppException.Conflict("GitHub App installation is suspended");
+        }
+        if (!GitHubInstallationRepository.STATUS_ACTIVE.equals(state.status())) {
+            throw new AppException.NotFound("Installation");
+        }
+        return state;
     }
 
     private InstallationRecord loadActiveLinkedInstallation(UUID userId, UUID installationUuid) {

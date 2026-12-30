@@ -12,13 +12,17 @@ import com.meet.redgreen.features.projects.ProjectDtos.CreateProjectRequest;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectCreatedResponse;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectSummary;
 import com.meet.redgreen.features.projects.ProjectDtos.RotateKeyResponse;
+import com.meet.redgreen.features.projects.ProjectJdbcRepository.LinkedInstallationState;
 import com.meet.redgreen.util.CryptoUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClient;
 
 import java.time.Duration;
@@ -35,6 +39,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -57,6 +62,7 @@ class ProjectServiceTest {
     private ProjectJdbcRepository projectJdbcRepository;
     private GitHubInstallationRepository installationRepository;
     private GitHubUserTokenService tokenService;
+    private TransactionTemplate transactionTemplate;
     private MockRestServiceServer apiServer;
     private ProjectService service;
 
@@ -77,6 +83,14 @@ class ProjectServiceTest {
         projectJdbcRepository = mock(ProjectJdbcRepository.class);
         installationRepository = mock(GitHubInstallationRepository.class);
         tokenService = mock(GitHubUserTokenService.class);
+        transactionTemplate = mock(TransactionTemplate.class);
+
+        when(transactionTemplate.execute(any())).thenAnswer(inv -> {
+            TransactionCallback<?> cb = inv.getArgument(0);
+            return cb.doInTransaction(null);
+        });
+        when(projectJdbcRepository.findLinkedInstallationState(userId, installUuid))
+                .thenReturn(Optional.of(new LinkedInstallationState(GitHubInstallationRepository.STATUS_ACTIVE, 0L)));
 
         when(tokenService.executeWithUserToken(eq(sessionId), any()))
                 .thenAnswer(inv -> {
@@ -110,7 +124,8 @@ class ProjectServiceTest {
                 projectJdbcRepository,
                 installationRepository,
                 tokenService,
-                apiClient
+                apiClient,
+                transactionTemplate
         );
     }
 
@@ -179,6 +194,137 @@ class ProjectServiceTest {
                 eq("alice@acme.com"), anyString(), eq(userId)
         );
         assertThat(hashCaptor.getValue()).isEqualTo(CryptoUtils.sha256Hex(response.apiKey()));
+        InOrder order = inOrder(projectJdbcRepository);
+        order.verify(projectJdbcRepository).lockInstallationForProjects(installUuid);
+        order.verify(projectJdbcRepository).findLinkedInstallationState(userId, installUuid);
+        order.verify(projectJdbcRepository).insertProject(
+                anyString(), anyString(), anyString(), anyString(),
+                eq(installUuid), eq(77L), eq("acme/orders-api"), eq("develop"),
+                eq("alice@acme.com"), anyString(), eq(userId)
+        );
+        apiServer.verify();
+    }
+
+    @Test
+    void createProjectAbortsWhenInstallationDeletedBeforeLockedInsert() {
+        when(installationRepository.findLinkedByUserIdAndId(userId, installUuid))
+                .thenReturn(Optional.of(activeInstall));
+        when(projectJdbcRepository.findLinkedInstallationState(userId, installUuid))
+                .thenReturn(
+                        Optional.of(new LinkedInstallationState(GitHubInstallationRepository.STATUS_ACTIVE, 0L)),
+                        Optional.empty()
+                );
+
+        apiServer.expect(requestTo("https://api.github.com/user/installations/555/repositories?per_page=100&page=1"))
+                .andRespond(withSuccess("""
+                        {
+                          "total_count": 1,
+                          "repositories": [
+                            {
+                              "id": 77,
+                              "full_name": "acme/orders-api",
+                              "default_branch": "main",
+                              "private": true,
+                              "permissions": { "push": true }
+                            }
+                          ]
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> service.createProject(
+                principal, new CreateProjectRequest(installUuid, 77L, "Orders", null, "ops@acme.com")
+        )).isInstanceOf(AppException.NotFound.class);
+
+        verify(projectJdbcRepository).lockInstallationForProjects(installUuid);
+        verify(projectJdbcRepository, never()).insertProject(
+                any(), any(), any(), any(), any(), anyLong(), any(), any(), any(), any(), any()
+        );
+        apiServer.verify();
+    }
+
+    @Test
+    void createProjectRetriesGitHubCheckWhenRepoRemovalVersionChangesAndFailsIfRemoved() {
+        when(installationRepository.findLinkedByUserIdAndId(userId, installUuid))
+                .thenReturn(Optional.of(activeInstall));
+        when(projectJdbcRepository.findLinkedInstallationState(userId, installUuid))
+                .thenReturn(
+                        Optional.of(new LinkedInstallationState(GitHubInstallationRepository.STATUS_ACTIVE, 0L)),
+                        Optional.of(new LinkedInstallationState(GitHubInstallationRepository.STATUS_ACTIVE, 1L)),
+                        Optional.of(new LinkedInstallationState(GitHubInstallationRepository.STATUS_ACTIVE, 1L))
+                );
+
+        apiServer.expect(requestTo("https://api.github.com/user/installations/555/repositories?per_page=100&page=1"))
+                .andRespond(withSuccess("""
+                        {
+                          "total_count": 1,
+                          "repositories": [
+                            {
+                              "id": 77,
+                              "full_name": "acme/orders-api",
+                              "default_branch": "main",
+                              "private": true,
+                              "permissions": { "push": true }
+                            }
+                          ]
+                        }
+                        """, MediaType.APPLICATION_JSON));
+        apiServer.expect(requestTo("https://api.github.com/user/installations/555/repositories?per_page=100&page=1"))
+                .andRespond(withSuccess("""
+                        {
+                          "total_count": 0,
+                          "repositories": []
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> service.createProject(
+                principal, new CreateProjectRequest(installUuid, 77L, "Orders", null, "ops@acme.com")
+        )).isInstanceOf(AppException.NotFound.class);
+
+        verify(projectJdbcRepository).lockInstallationForProjects(installUuid);
+        verify(projectJdbcRepository, never()).insertProject(
+                any(), any(), any(), any(), any(), anyLong(), any(), any(), any(), any(), any()
+        );
+        apiServer.verify();
+    }
+
+    @Test
+    void createProjectReturnsConflictWhenRepoRemovalVersionKeepsChanging() {
+        when(installationRepository.findLinkedByUserIdAndId(userId, installUuid))
+                .thenReturn(Optional.of(activeInstall));
+        when(projectJdbcRepository.findLinkedInstallationState(userId, installUuid))
+                .thenReturn(
+                        Optional.of(new LinkedInstallationState(GitHubInstallationRepository.STATUS_ACTIVE, 0L)),
+                        Optional.of(new LinkedInstallationState(GitHubInstallationRepository.STATUS_ACTIVE, 1L)),
+                        Optional.of(new LinkedInstallationState(GitHubInstallationRepository.STATUS_ACTIVE, 1L)),
+                        Optional.of(new LinkedInstallationState(GitHubInstallationRepository.STATUS_ACTIVE, 2L))
+                );
+
+        String repoJson = """
+                {
+                  "total_count": 1,
+                  "repositories": [
+                    {
+                      "id": 77,
+                      "full_name": "acme/orders-api",
+                      "default_branch": "main",
+                      "private": true,
+                      "permissions": { "push": true }
+                    }
+                  ]
+                }
+                """;
+        apiServer.expect(requestTo("https://api.github.com/user/installations/555/repositories?per_page=100&page=1"))
+                .andRespond(withSuccess(repoJson, MediaType.APPLICATION_JSON));
+        apiServer.expect(requestTo("https://api.github.com/user/installations/555/repositories?per_page=100&page=1"))
+                .andRespond(withSuccess(repoJson, MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> service.createProject(
+                principal, new CreateProjectRequest(installUuid, 77L, "Orders", null, "ops@acme.com")
+        )).isInstanceOf(AppException.Conflict.class);
+
+        verify(projectJdbcRepository, never()).insertProject(
+                any(), any(), any(), any(), any(), anyLong(), any(), any(), any(), any(), any()
+        );
         apiServer.verify();
     }
 

@@ -184,6 +184,44 @@ public class ProjectJdbcRepository {
                 .update();
     }
 
+    public record LinkedInstallationState(String status, long repoRemovalVersion) {
+    }
+
+    public void lockInstallationForProjects(UUID installationUuid) {
+        jdbcClient.sql("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(:lockKey, 0))")
+                .param("lockKey", "github_installations:projects:" + installationUuid)
+                .query(Integer.class)
+                .single();
+    }
+
+    public Optional<LinkedInstallationState> findLinkedInstallationState(UUID userId, UUID installationUuid) {
+        return jdbcClient.sql("""
+                        SELECT gi.status, gi.repo_removal_version
+                        FROM user_github_installations ugi
+                        JOIN github_installations gi ON gi.id = ugi.installation_id
+                        WHERE ugi.user_id = :userId
+                          AND gi.id = :installationUuid
+                          AND gi.status <> 'DELETED'
+                        """)
+                .param("userId", userId)
+                .param("installationUuid", installationUuid)
+                .query((rs, rowNum) -> new LinkedInstallationState(
+                        rs.getString("status"),
+                        rs.getLong("repo_removal_version")
+                ))
+                .optional();
+    }
+
+    public int bumpRepoRemovalVersion(UUID installationUuid) {
+        return jdbcClient.sql("""
+                        UPDATE github_installations
+                        SET repo_removal_version = repo_removal_version + 1
+                        WHERE id = :installationUuid
+                        """)
+                .param("installationUuid", installationUuid)
+                .update();
+    }
+
     public int deactivateByInstallationId(UUID installationUuid) {
         return jdbcClient.sql("""
                         UPDATE projects

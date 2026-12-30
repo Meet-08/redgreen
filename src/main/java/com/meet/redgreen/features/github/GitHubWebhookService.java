@@ -73,6 +73,9 @@ public class GitHubWebhookService {
         switch (action) {
             case "created" -> upsertFromWebhook(installation, GitHubInstallationRepository.STATUS_ACTIVE);
             case "deleted" -> {
+                Optional<UUID> existingUuid = installationRepository.findByInstallationId(installation.id())
+                        .map(GitHubInstallationEntity::id);
+                existingUuid.ifPresent(projectJdbcRepository::lockInstallationForProjects);
                 Optional<InstallationRecord> deleted = upsertFromWebhook(
                         installation,
                         GitHubInstallationRepository.STATUS_DELETED
@@ -83,11 +86,14 @@ public class GitHubWebhookService {
                             GitHubInstallationRepository.STATUS_DELETED
                     );
                 }
-                Optional<UUID> installationUuid = deleted.map(InstallationRecord::id)
-                        .or(() -> installationRepository.findByInstallationId(installation.id())
-                                .map(GitHubInstallationEntity::id));
+                Optional<UUID> installationUuid = deleted.map(InstallationRecord::id).or(() -> existingUuid);
                 int deactivated = installationUuid
-                        .map(projectJdbcRepository::deactivateByInstallationId)
+                        .map(uuid -> {
+                            if (existingUuid.isEmpty()) {
+                                projectJdbcRepository.lockInstallationForProjects(uuid);
+                            }
+                            return projectJdbcRepository.deactivateByInstallationId(uuid);
+                        })
                         .orElse(0);
                 log.info("Marked GitHub installation {} as DELETED (deactivatedProjects={})",
                         installation.id(), deactivated);
@@ -140,8 +146,11 @@ public class GitHubWebhookService {
                         .findByInstallationId(installation.id())
                         .map(GitHubInstallationEntity::id);
                 if (installationUuid.isPresent()) {
+                    UUID uuid = installationUuid.get();
+                    projectJdbcRepository.lockInstallationForProjects(uuid);
+                    projectJdbcRepository.bumpRepoRemovalVersion(uuid);
                     deactivated = projectJdbcRepository.deactivateByInstallationIdAndRepoIds(
-                            installationUuid.get(),
+                            uuid,
                             removedRepoIds
                     );
                 }
