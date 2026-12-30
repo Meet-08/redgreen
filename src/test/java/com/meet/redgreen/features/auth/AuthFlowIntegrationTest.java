@@ -81,7 +81,7 @@ class AuthFlowIntegrationTest {
         properties = new AppProperties(
                 new AppProperties.GitHub(
                         42L, "client-id", "client-secret", "webhook-secret",
-                        null, "dummy", "https://api.github.com", "https://github.com"
+                        null, "dummy", "https://api.github.com", "https://github.com", "redgreen-app"
                 ),
                 "http://localhost:8080",
                 "http://localhost:3000",
@@ -299,7 +299,7 @@ class AuthFlowIntegrationTest {
         );
 
         List<RepositorySummary> repos = controller.listRepositories(principal, installUuid.toString());
-        assertThat(repos).containsExactly(new RepositorySummary(77L, "acme/allowed-repo", "main", true));
+        assertThat(repos).containsExactly(new RepositorySummary(77L, "acme/allowed-repo", "main", true, false));
         apiServer.verify();
     }
 

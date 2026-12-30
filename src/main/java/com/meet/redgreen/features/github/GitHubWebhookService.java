@@ -6,6 +6,8 @@ import com.meet.redgreen.features.auth.AuthService;
 import com.meet.redgreen.features.github.GitHubDtos.GitHubInstallation;
 import com.meet.redgreen.features.github.GitHubDtos.InstallationRecord;
 import com.meet.redgreen.features.github.GitHubDtos.WebhookPayload;
+import com.meet.redgreen.features.github.GitHubDtos.WebhookRepoRef;
+import com.meet.redgreen.features.projects.ProjectJdbcRepository;
 import com.meet.redgreen.util.CryptoUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,7 +15,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 @Slf4j
 @Service
@@ -23,6 +27,7 @@ public class GitHubWebhookService {
     private final AppProperties properties;
     private final GitHubInstallationRepository installationRepository;
     private final GitHubInstallationJdbcRepository installationJdbcRepository;
+    private final ProjectJdbcRepository projectJdbcRepository;
     private final ObjectMapper objectMapper;
 
     @Transactional
@@ -68,6 +73,9 @@ public class GitHubWebhookService {
         switch (action) {
             case "created" -> upsertFromWebhook(installation, GitHubInstallationRepository.STATUS_ACTIVE);
             case "deleted" -> {
+                Optional<UUID> existingUuid = installationRepository.findByInstallationId(installation.id())
+                        .map(GitHubInstallationEntity::id);
+                existingUuid.ifPresent(projectJdbcRepository::lockInstallationForProjects);
                 Optional<InstallationRecord> deleted = upsertFromWebhook(
                         installation,
                         GitHubInstallationRepository.STATUS_DELETED
@@ -78,9 +86,17 @@ public class GitHubWebhookService {
                             GitHubInstallationRepository.STATUS_DELETED
                     );
                 }
-                // TODO(projects): set is_active = false on projects linked to this installation UUID
-                // (do not delete incident history).
-                log.info("Marked GitHub installation {} as DELETED", installation.id());
+                Optional<UUID> installationUuid = deleted.map(InstallationRecord::id).or(() -> existingUuid);
+                int deactivated = installationUuid
+                        .map(uuid -> {
+                            if (existingUuid.isEmpty()) {
+                                projectJdbcRepository.lockInstallationForProjects(uuid);
+                            }
+                            return projectJdbcRepository.deactivateByInstallationId(uuid);
+                        })
+                        .orElse(0);
+                log.info("Marked GitHub installation {} as DELETED (deactivatedProjects={})",
+                        installation.id(), deactivated);
             }
             case "suspend" -> {
                 int updated = installationRepository.updateStatusIfNotDeleted(
@@ -117,11 +133,30 @@ public class GitHubWebhookService {
                     : GitHubInstallationRepository.STATUS_ACTIVE;
             upsertFromWebhook(installation, derivedStatus);
         } else if ("removed".equals(action)) {
-            // TODO(projects): set is_active = false on projects matching
-            // (installation_uuid, payload.repositoriesRemoved() IDs) — never delete incident history.
-            log.info("Processed installation_repositories.removed for GitHub installation {} (count={})",
-                    installation.id(),
-                    payload.repositoriesRemoved() == null ? 0 : payload.repositoriesRemoved().size());
+            List<Long> removedRepoIds = payload.repositoriesRemoved() == null
+                    ? List.of()
+                    : payload.repositoriesRemoved().stream()
+                    .filter(ref -> ref != null && ref.id() > 0)
+                    .map(WebhookRepoRef::id)
+                    .distinct()
+                    .toList();
+            int deactivated = 0;
+            if (!removedRepoIds.isEmpty()) {
+                Optional<UUID> installationUuid = installationRepository
+                        .findByInstallationId(installation.id())
+                        .map(GitHubInstallationEntity::id);
+                if (installationUuid.isPresent()) {
+                    UUID uuid = installationUuid.get();
+                    projectJdbcRepository.lockInstallationForProjects(uuid);
+                    projectJdbcRepository.bumpRepoRemovalVersion(uuid);
+                    deactivated = projectJdbcRepository.deactivateByInstallationIdAndRepoIds(
+                            uuid,
+                            removedRepoIds
+                    );
+                }
+            }
+            log.info("Processed installation_repositories.removed for GitHub installation {} (removedRepos={}, deactivatedProjects={})",
+                    installation.id(), removedRepoIds.size(), deactivated);
         } else {
             log.debug("Ignoring unhandled installation_repositories action={}", action);
         }

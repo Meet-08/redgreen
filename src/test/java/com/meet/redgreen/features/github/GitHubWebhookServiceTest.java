@@ -3,14 +3,17 @@ package com.meet.redgreen.features.github;
 import com.meet.redgreen.config.AppProperties;
 import com.meet.redgreen.error.AppException;
 import com.meet.redgreen.features.github.GitHubDtos.InstallationRecord;
+import com.meet.redgreen.features.projects.ProjectJdbcRepository;
 import com.meet.redgreen.util.CryptoUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -20,7 +23,11 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class GitHubWebhookServiceTest {
@@ -28,6 +35,8 @@ class GitHubWebhookServiceTest {
     private static final String SECRET = "super-secret-webhook";
 
     private InMemoryStore store;
+    private GitHubInstallationRepository repository;
+    private ProjectJdbcRepository projectJdbcRepository;
     private GitHubWebhookService service;
 
     @BeforeEach
@@ -35,7 +44,7 @@ class GitHubWebhookServiceTest {
         AppProperties props = new AppProperties(
                 new AppProperties.GitHub(
                         1L, "client-id", "client-secret", SECRET,
-                        null, "dummy-base64", "https://api.github.com", "https://github.com"
+                        null, "dummy-base64", "https://api.github.com", "https://github.com", "redgreen-app"
                 ),
                 "http://localhost:8080",
                 "http://localhost:3000",
@@ -44,11 +53,20 @@ class GitHubWebhookServiceTest {
                 new AppProperties.Session(null, null, null)
         );
         store = new InMemoryStore();
-        GitHubInstallationRepository repository = mock(GitHubInstallationRepository.class);
+        repository = mock(GitHubInstallationRepository.class);
+        projectJdbcRepository = mock(ProjectJdbcRepository.class);
         when(repository.updateStatusIfNotDeleted(anyLong(), anyString()))
                 .thenAnswer(inv -> store.updateStatusIfNotDeleted(inv.getArgument(0), inv.getArgument(1)));
+        when(repository.findByInstallationId(anyLong()))
+                .thenAnswer(inv -> store.findByInstallationId(inv.getArgument(0))
+                        .map(r -> new GitHubInstallationEntity(
+                                r.id(), r.installationId(), r.accountId(),
+                                r.accountLogin(), r.accountType(), r.status(), null, null
+                        )));
 
-        service = new GitHubWebhookService(props, repository, store.asJdbcRepository(), new ObjectMapper());
+        service = new GitHubWebhookService(
+                props, repository, store.asJdbcRepository(), projectJdbcRepository, new ObjectMapper()
+        );
     }
 
     @Test
@@ -105,6 +123,90 @@ class GitHubWebhookServiceTest {
         byte[] body = "{\"action\":\"opened\"}".getBytes(StandardCharsets.UTF_8);
         assertThatCode(() -> service.handleWebhook("issues", sign(body), body))
                 .doesNotThrowAnyException();
+    }
+
+    @Test
+    void deletedInstallationDeactivatesLinkedProjectsByInternalUuid() {
+        byte[] created = installationPayload("created", 500L, 42L, "acme", "Organization");
+        byte[] deleted = installationPayload("deleted", 500L, 42L, "acme", "Organization");
+
+        service.handleWebhook("installation", sign(created), created);
+        UUID internalUuid = store.findByInstallationId(500L).orElseThrow().id();
+
+        service.handleWebhook("installation", sign(deleted), deleted);
+        InOrder order = inOrder(projectJdbcRepository);
+        order.verify(projectJdbcRepository).lockInstallationForProjects(internalUuid);
+        order.verify(projectJdbcRepository).deactivateByInstallationId(internalUuid);
+    }
+
+    @Test
+    void deletedInstallationWithoutAccountStillDeactivatesExistingInstallationProjects() {
+        byte[] created = installationPayload("created", 501L, 43L, "acme", "Organization");
+        service.handleWebhook("installation", sign(created), created);
+        UUID internalUuid = store.findByInstallationId(501L).orElseThrow().id();
+
+        byte[] deletedNoAccount = """
+                {
+                  "action": "deleted",
+                  "installation": { "id": 501 }
+                }
+                """.getBytes(StandardCharsets.UTF_8);
+        service.handleWebhook("installation", sign(deletedNoAccount), deletedNoAccount);
+
+        assertThat(store.findByInstallationId(501L)).get()
+                .extracting(InstallationRecord::status).isEqualTo("DELETED");
+        verify(projectJdbcRepository).deactivateByInstallationId(internalUuid);
+    }
+
+    @Test
+    void repositoriesRemovedDeactivatesMatchingProjectsWithDistinctPositiveIds() {
+        byte[] created = installationPayload("created", 600L, 44L, "acme", "Organization");
+        service.handleWebhook("installation", sign(created), created);
+        UUID internalUuid = store.findByInstallationId(600L).orElseThrow().id();
+
+        byte[] removed = """
+                {
+                  "action": "removed",
+                  "installation": { "id": 600 },
+                  "repositories_removed": [
+                    { "id": 10, "full_name": "acme/a" },
+                    { "id": 10, "full_name": "acme/a" },
+                    { "id": 20, "full_name": "acme/b" },
+                    { "id": 0, "full_name": "acme/bad" }
+                  ]
+                }
+                """.getBytes(StandardCharsets.UTF_8);
+        service.handleWebhook("installation_repositories", sign(removed), removed);
+
+        InOrder order = inOrder(projectJdbcRepository);
+        order.verify(projectJdbcRepository).lockInstallationForProjects(internalUuid);
+        order.verify(projectJdbcRepository).bumpRepoRemovalVersion(internalUuid);
+        order.verify(projectJdbcRepository).deactivateByInstallationIdAndRepoIds(internalUuid, List.of(10L, 20L));
+    }
+
+    @Test
+    void repositoriesRemovedWithEmptyOrUnknownInstallationSkipsDeactivation() {
+        byte[] emptyRemoved = """
+                {
+                  "action": "removed",
+                  "installation": { "id": 700 },
+                  "repositories_removed": []
+                }
+                """.getBytes(StandardCharsets.UTF_8);
+        service.handleWebhook("installation_repositories", sign(emptyRemoved), emptyRemoved);
+        verifyNoInteractions(projectJdbcRepository);
+
+        byte[] unknownInstall = """
+                {
+                  "action": "removed",
+                  "installation": { "id": 99999 },
+                  "repositories_removed": [{ "id": 10, "full_name": "ghost/repo" }]
+                }
+                """.getBytes(StandardCharsets.UTF_8);
+        service.handleWebhook("installation_repositories", sign(unknownInstall), unknownInstall);
+        verify(projectJdbcRepository, never()).deactivateByInstallationIdAndRepoIds(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyCollection()
+        );
     }
 
     private static String sign(byte[] body) {

@@ -79,6 +79,10 @@ public sealed class AppException extends RuntimeException
                     "You don't have permission to perform this action",
                     "Forbidden");
         }
+
+        public Forbidden(String msg) {
+            super(HttpStatus.FORBIDDEN, msg, msg);
+        }
     }
 
     public static final class NotFound extends AppException {

@@ -5,6 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 @ConfigurationProperties(prefix = "app")
 public record AppProperties(
@@ -94,8 +95,11 @@ public record AppProperties(
             String privateKeyPath,
             String privateKeyBase64,
             String apiBaseUrl,
-            String oauthBaseUrl
+            String oauthBaseUrl,
+            String appSlug
     ) {
+        private static final Pattern APP_SLUG_PATTERN = Pattern.compile("^[a-zA-Z0-9-]+$");
+
         public GitHub {
             if (appId <= 0) {
                 throw new IllegalStateException("app.github.app-id (GITHUB_APP_ID) must be > 0");
@@ -118,11 +122,21 @@ public record AppProperties(
             oauthBaseUrl = (oauthBaseUrl == null || oauthBaseUrl.isBlank())
                     ? "https://github.com"
                     : requireAndStripTrailingSlash(oauthBaseUrl, "app.github.oauth-base-url");
+            if (appSlug == null || appSlug.isBlank()) {
+                appSlug = null;
+            } else {
+                appSlug = appSlug.trim();
+                if (!APP_SLUG_PATTERN.matcher(appSlug).matches()) {
+                    throw new IllegalStateException(
+                            "app.github.app-slug (GITHUB_APP_SLUG) may only contain letters, digits, and hyphens");
+                }
+            }
         }
 
         @Override
         public String toString() {
             return "GitHub[appId=" + appId
+                    + ", appSlug=" + appSlug
                     + ", clientId=" + clientId
                     + ", clientSecret=[REDACTED]"
                     + ", webhookSecret=[REDACTED]"

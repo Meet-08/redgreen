@@ -31,6 +31,15 @@ public final class CryptoUtils {
         return BASE64_URL.encodeToString(bytes);
     }
 
+    public static String randomHex(int numBytes) {
+        if (numBytes <= 0) {
+            throw new IllegalArgumentException("numBytes must be positive");
+        }
+        byte[] bytes = new byte[numBytes];
+        SECURE_RANDOM.nextBytes(bytes);
+        return HEX.formatHex(bytes);
+    }
+
     public static String sha256Hex(String input) {
         return sha256Hex(input.getBytes(StandardCharsets.UTF_8));
     }

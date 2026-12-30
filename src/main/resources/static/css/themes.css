@@ -1,0 +1,169 @@
+/*
+ * RedGreen Theme Token Contract
+ * -----------------------------------------------------------------------------
+ * Every switchable theme implements the exact same custom properties below.
+ * Component styles in app.css reference ONLY these tokens — never raw hex colors.
+ *
+ * How to add a new theme:
+ *   1. Add a `[data-theme="<id>"] { ... }` block below defining these tokens.
+ *   2. Add a matching `ThemeOption("<id>", "<Label>", "light"|"dark", swatch, accent)`
+ *      entry to `com.meet.redgreen.features.ui.UiThemes.ALL`.
+ *
+ * The head bootstrap script, localStorage persistence (`rg.theme`), cross-tab sync,
+ * and header theme switcher pick it up automatically.
+ */
+
+:root,
+[data-theme="snow"] {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-canvas: #f8f9fb;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f3f4f6;
+  --bg-hover: #f1f5f9;
+  --bg-elevated: #ffffff;
+  --bg-header: rgba(255, 255, 255, 0.88);
+  --backdrop: rgba(15, 23, 42, 0.36);
+
+  /* Typography */
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
+  --text-inverse: #ffffff;
+
+  /* Borders */
+  --border-subtle: #e5e7eb;
+  --border-default: #d8dde4;
+  --border-strong: #c2c9d2;
+
+  /* Primary Accent */
+  --accent: #18181b;
+  --accent-hover: #27272a;
+  --accent-contrast: #ffffff;
+  --accent-soft: #f4f4f5;
+  --accent-indicator: #18181b;
+
+  /* Brand marks (RedGreen identity dots) */
+  --brand-mark-bg: #18181b;
+  --brand-red: #dc2626;
+  --brand-green: #059669;
+
+  /* Semantic Status: Active / Success */
+  --success-bg: #ecfdf5;
+  --success-fg: #065f46;
+  --success-border: #a7f3d0;
+  --success-dot: #10b981;
+
+  /* Semantic Status: Inactive / Error / Danger */
+  --danger-bg: #fef2f2;
+  --danger-fg: #991b1b;
+  --danger-border: #fecaca;
+  --danger-dot: #ef4444;
+  --danger-solid: #dc2626;
+  --danger-solid-hover: #b91c1c;
+
+  /* Semantic Status: Warning */
+  --warn-bg: #fffbeb;
+  --warn-fg: #92400e;
+  --warn-border: #fde68a;
+
+  /* Code / Key surfaces */
+  --code-bg: #f4f5f7;
+  --code-fg: #111827;
+  --code-border: #e5e7eb;
+
+  /* Focus ring */
+  --focus-ring: #18181b;
+  --focus-ring-offset: #ffffff;
+
+  /* Elevation */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 20px 48px rgba(15, 23, 42, 0.14), 0 4px 12px rgba(15, 23, 42, 0.06);
+
+  /* Radii */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-pill: 999px;
+
+  /* Font stacks */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+[data-theme="crimson-moon"] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-canvas: #0e090d;
+  --bg-surface: #171016;
+  --bg-subtle: #211720;
+  --bg-hover: #281b26;
+  --bg-elevated: #1c131b;
+  --bg-header: rgba(14, 9, 13, 0.86);
+  --backdrop: rgba(6, 3, 6, 0.68);
+
+  /* Typography */
+  --text-primary: #f6eef2;
+  --text-secondary: #cbbac4;
+  --text-muted: #9f8b97;
+  --text-inverse: #ffffff;
+
+  /* Borders */
+  --border-subtle: #2d1f2a;
+  --border-default: #3d2b39;
+  --border-strong: #543b4e;
+
+  /* Primary Accent */
+  --accent: #e11d48;
+  --accent-hover: #f43f5e;
+  --accent-contrast: #fff1f2;
+  --accent-soft: rgba(225, 29, 72, 0.16);
+  --accent-indicator: #f43f5e;
+
+  /* Brand marks (RedGreen identity dots) */
+  --brand-mark-bg: #261a24;
+  --brand-red: #f43f5e;
+  --brand-green: #34d399;
+
+  /* Semantic Status: Active / Success */
+  --success-bg: rgba(16, 185, 129, 0.14);
+  --success-fg: #6ee7b7;
+  --success-border: rgba(52, 211, 153, 0.34);
+  --success-dot: #34d399;
+
+  /* Semantic Status: Inactive / Error / Danger */
+  --danger-bg: rgba(225, 29, 72, 0.16);
+  --danger-fg: #fda4af;
+  --danger-border: rgba(244, 63, 94, 0.36);
+  --danger-dot: #fb7185;
+  --danger-solid: #be123c;
+  --danger-solid-hover: #e11d48;
+
+  /* Semantic Status: Warning */
+  --warn-bg: rgba(245, 158, 11, 0.14);
+  --warn-fg: #fcd34d;
+  --warn-border: rgba(251, 191, 36, 0.32);
+
+  /* Code / Key surfaces */
+  --code-bg: #120c11;
+  --code-fg: #f3e8ee;
+  --code-border: #33232f;
+
+  /* Focus ring */
+  --focus-ring: #f43f5e;
+  --focus-ring-offset: #0e090d;
+
+  /* Elevation */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.42);
+  --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(225, 29, 72, 0.06);
+  --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(225, 29, 72, 0.12);
+}
+
+[data-theme="crimson-moon"] .login-hero-img {
+  filter: invert(0.92) hue-rotate(180deg) saturate(1.08) brightness(0.96);
+}
