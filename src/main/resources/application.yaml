@@ -31,6 +31,7 @@ app:
   backend-base-url: ${BACKEND_BASE_URL:http://localhost:8080}
   frontend-url: ${FRONTEND_URL:http://localhost:3000}
   cookie-secure: ${APP_COOKIE_SECURE:true}
+  token-encryption-key: ${APP_TOKEN_ENCRYPTION_KEY}
   session:
     ttl: ${APP_SESSION_TTL:30d}
     sliding-threshold: ${APP_SESSION_SLIDING_THRESHOLD:15d}

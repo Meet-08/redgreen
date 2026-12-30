@@ -12,8 +12,10 @@ import com.meet.redgreen.features.github.GitHubDtos.InstallationRecord;
 import com.meet.redgreen.features.github.GitHubDtos.OAuthTokenResponse;
 import com.meet.redgreen.features.github.GitHubInstallationJdbcRepository;
 import com.meet.redgreen.features.github.GitHubInstallationRepository;
+import com.meet.redgreen.features.github.GitHubUserTokenService;
 import com.meet.redgreen.util.CookieUtils;
 import com.meet.redgreen.util.CryptoUtils;
+import com.meet.redgreen.util.TokenCipher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseCookie;
@@ -25,6 +27,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -46,8 +49,10 @@ public class AuthService {
     private final GitHubApiClient gitHubApiClient;
     private final UserRepository userRepository;
     private final SessionRepository sessionRepository;
+    private final SessionJdbcRepository sessionJdbcRepository;
     private final GitHubInstallationRepository installationRepository;
     private final GitHubInstallationJdbcRepository installationJdbcRepository;
+    private final TokenCipher tokenCipher;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
@@ -119,7 +124,9 @@ public class AuthService {
 
         try {
             OAuthTokenResponse tokenResponse = gitHubApiClient.exchangeCodeForToken(code, ctx.codeVerifier(), redirectUri);
-            if (tokenResponse.error() != null || tokenResponse.accessToken() == null || tokenResponse.accessToken().isBlank()) {
+            if ((tokenResponse.error() != null && !tokenResponse.error().isBlank())
+                    || tokenResponse.accessToken() == null
+                    || tokenResponse.accessToken().isBlank()) {
                 log.warn("GitHub OAuth token exchange returned error code={}",
                         tokenResponse.error() == null ? "missing_access_token" : tokenResponse.error());
                 return CallbackResult.failure(
@@ -128,8 +135,9 @@ public class AuthService {
                 );
             }
 
-            // Keep ghu_ strictly in memory for the duration of this sync; never store or log it.
+            // Never log or return ghu_ / ghr_; store only AES-256-GCM encrypted with AAD = session_id.
             String userAccessToken = tokenResponse.accessToken();
+            String refreshToken = tokenResponse.refreshToken();
             GitHubUser ghUser = gitHubApiClient.fetchUser(userAccessToken);
             String email = gitHubApiClient.fetchPrimaryVerifiedEmail(userAccessToken);
             List<GitHubInstallation> ghInstallations = gitHubApiClient.fetchUserInstallations(userAccessToken);
@@ -138,6 +146,15 @@ public class AuthService {
             Duration ttl = properties.session().ttl();
             String rawSessionToken = CryptoUtils.randomTokenBase64Url(32);
             String tokenHash = CryptoUtils.sha256Hex(rawSessionToken);
+            UUID sessionId = UUID.randomUUID();
+            byte[] accessTokenEnc = tokenCipher.encrypt(sessionId, userAccessToken);
+            Instant accessTokenExpiresAt = GitHubUserTokenService.computeExpiry(now, tokenResponse.expiresIn());
+            byte[] refreshTokenEnc = (refreshToken != null && !refreshToken.isBlank())
+                    ? tokenCipher.encrypt(sessionId, refreshToken)
+                    : null;
+            Instant refreshTokenExpiresAt = refreshTokenEnc != null
+                    ? GitHubUserTokenService.computeExpiry(now, tokenResponse.refreshTokenExpiresIn())
+                    : null;
 
             Set<Long> verifiedInstallationIds = transactionTemplate.execute(status -> {
                 User user = userRepository.upsertByGitHubUserId(
@@ -151,10 +168,12 @@ public class AuthService {
 
                 Set<UUID> syncedUuids = new LinkedHashSet<>();
                 Set<Long> verifiedBigInts = new HashSet<>();
-                for (GitHubInstallation inst : ghInstallations) {
-                    if (inst == null || inst.account() == null || inst.id() <= 0 || inst.account().id() <= 0) {
-                        continue;
-                    }
+                List<GitHubInstallation> validInstallations = ghInstallations.stream()
+                        .filter(inst -> inst != null && inst.account() != null && inst.id() > 0 && inst.account().id() > 0)
+                        .sorted(Comparator.comparingLong((GitHubInstallation inst) -> inst.account().id())
+                                .thenComparingLong(GitHubInstallation::id))
+                        .toList();
+                for (GitHubInstallation inst : validInstallations) {
                     String normalizedType = normalizeAccountType(inst.account().type());
                     String derivedStatus = inst.suspendedAt() != null
                             ? GitHubInstallationRepository.STATUS_SUSPENDED
@@ -173,7 +192,17 @@ public class AuthService {
                     }
                 }
                 installationJdbcRepository.reconcileUserInstallations(user.id(), syncedUuids);
-                sessionRepository.save(new UserSession(null, user.id(), tokenHash, now.plus(ttl), now));
+                sessionJdbcRepository.insertSessionWithTokens(
+                        sessionId,
+                        user.id(),
+                        tokenHash,
+                        now.plus(ttl),
+                        now,
+                        accessTokenEnc,
+                        accessTokenExpiresAt,
+                        refreshTokenEnc,
+                        refreshTokenExpiresAt
+                );
                 return verifiedBigInts;
             });
 

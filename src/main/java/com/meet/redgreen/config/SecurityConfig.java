@@ -3,6 +3,7 @@ package com.meet.redgreen.config;
 import com.meet.redgreen.error.AppException;
 import com.meet.redgreen.features.auth.SessionRepository;
 import com.meet.redgreen.filter.SessionAuthFilter;
+import com.meet.redgreen.util.TokenCipher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
@@ -10,6 +11,8 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
@@ -26,6 +29,22 @@ public class SecurityConfig {
     }
 
     @Bean
+    public TokenCipher tokenCipher(AppProperties properties) {
+        return new TokenCipher(properties.tokenEncryptionKey());
+    }
+
+    /**
+     * Suppresses Spring Boot's auto-generated development user/password.
+     * Password authentication is not used (GitHub OAuth + DB-backed sessions only).
+     */
+    @Bean
+    public UserDetailsService userDetailsService() {
+        return username -> {
+            throw new UsernameNotFoundException("Password authentication is disabled");
+        };
+    }
+
+    @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             SessionRepository sessionRepository,
@@ -37,6 +56,9 @@ public class SecurityConfig {
         AppException.Forbidden forbidden = new AppException.Forbidden();
 
         return http
+                // NOTE: CORS is intentionally omitted because the planned JTE frontend is served same-origin.
+                // If a separate-origin frontend is introduced later, configure credentialed CORS for
+                // properties.normalizedFrontendOrigin() before authentication.
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)

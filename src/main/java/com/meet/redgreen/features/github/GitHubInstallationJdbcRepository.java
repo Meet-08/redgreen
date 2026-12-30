@@ -36,6 +36,9 @@ public class GitHubInstallationJdbcRepository {
      * 2. Only the highest installation_id per account_id can remain non-DELETED
      *    (handles out-of-order reinstall webhooks and OAuth syncs against uq_github_installations_active_account).
      *
+     * Acquires a transaction-scoped advisory lock keyed on account_id so concurrent first inserts
+     * (where FOR UPDATE finds no rows) serialize cleanly instead of hitting unique violations.
+     *
      * @return the persisted record, or empty if the incoming installation was ignored as stale.
      */
     @Transactional
@@ -46,6 +49,11 @@ public class GitHubInstallationJdbcRepository {
             String accountType,
             String incomingStatus
     ) {
+        jdbcClient.sql("SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(:lockKey, 0))")
+                .param("lockKey", "github_installations:account:" + accountId)
+                .query(Integer.class)
+                .single();
+
         Optional<InstallationRecord> existingOpt = jdbcClient.sql("""
                         SELECT id, installation_id, account_id, account_login, account_type, status
                         FROM github_installations

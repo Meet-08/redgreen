@@ -6,7 +6,6 @@ import com.meet.redgreen.features.auth.SessionPrincipal;
 import com.meet.redgreen.config.AppProperties;
 import com.meet.redgreen.error.AppException;
 import com.meet.redgreen.features.github.GitHubDtos.InstallationRecord;
-import com.meet.redgreen.features.github.GitHubDtos.InstallationTokenResponse;
 import com.meet.redgreen.features.github.GitHubDtos.RepositorySummary;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -20,7 +19,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -30,7 +28,7 @@ public class GitHubSetupController {
 
     private final AppProperties properties;
     private final GitHubInstallationRepository installationRepository;
-    private final GitHubAppService gitHubAppService;
+    private final GitHubUserTokenService gitHubUserTokenService;
     private final GitHubApiClient gitHubApiClient;
 
     @GetMapping("/setup")
@@ -81,14 +79,12 @@ public class GitHubSetupController {
             throw new AppException.Conflict("GitHub App installation is suspended");
         }
 
-        // ghs_ token stays strictly in memory for this request
-        InstallationTokenResponse tokenResponse = gitHubAppService.mintForRecord(
-                installation,
-                null,
-                Map.of("metadata", "read")
-        );
-
-        return gitHubApiClient.fetchInstallationRepositories(tokenResponse.token()).stream()
+        // Use the user's encrypted ghu_ token so GitHub enforces user-level repository permissions.
+        // Never mint an unrestricted ghs_ installation token to list repositories.
+        return gitHubUserTokenService.executeWithUserToken(
+                principal.sessionId(),
+                userToken -> gitHubApiClient.fetchUserInstallationRepositories(userToken, installation.installationId())
+        ).stream()
                 .map(repo -> new RepositorySummary(
                         repo.id(),
                         repo.fullName(),

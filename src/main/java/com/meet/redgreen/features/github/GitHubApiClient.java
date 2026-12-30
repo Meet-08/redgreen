@@ -33,7 +33,7 @@ import java.util.Map;
 public class GitHubApiClient {
 
     private static final int PER_PAGE = 100;
-    private static final int MAX_PAGES = 10;
+    private static final int MAX_PAGES = 100;
 
     private final RestClient apiClient;
     private final RestClient oauthClient;
@@ -74,6 +74,33 @@ public class GitHubApiClient {
         } catch (RestClientException e) {
             log.error("GitHub OAuth token exchange failed", e);
             throw new AppException.Internal("GitHub OAuth token exchange failed");
+        }
+    }
+
+    public OAuthTokenResponse refreshUserAccessToken(String refreshToken) {
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("client_id", properties.github().clientId());
+        form.add("client_secret", properties.github().clientSecret());
+        form.add("grant_type", "refresh_token");
+        form.add("refresh_token", refreshToken);
+
+        try {
+            OAuthTokenResponse response = oauthClient.post()
+                    .uri("/login/oauth/access_token")
+                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .body(form)
+                    .retrieve()
+                    .body(OAuthTokenResponse.class);
+            if (response == null) {
+                throw new AppException.Internal("GitHub OAuth token refresh returned empty body");
+            }
+            return response;
+        } catch (RestClientResponseException e) {
+            log.error("GitHub OAuth token refresh failed with status {}", e.getStatusCode().value());
+            throw new AppException.Internal("GitHub OAuth token refresh HTTP error");
+        } catch (RestClientException e) {
+            log.error("GitHub OAuth token refresh failed", e);
+            throw new AppException.Internal("GitHub OAuth token refresh failed");
         }
     }
 
@@ -134,7 +161,11 @@ public class GitHubApiClient {
     public List<GitHubInstallation> fetchUserInstallations(String userAccessToken) {
         List<GitHubInstallation> result = new ArrayList<>();
         try {
-            for (int page = 1; page <= MAX_PAGES; page++) {
+            for (int page = 1; ; page++) {
+                if (page > MAX_PAGES) {
+                    throw new AppException.Internal(
+                            "GitHub /user/installations exceeded pagination safety limit (" + MAX_PAGES + " pages)");
+                }
                 int currentPage = page;
                 UserInstallationsResponse response = apiClient.get()
                         .uri(uriBuilder -> uriBuilder
@@ -149,11 +180,13 @@ public class GitHubApiClient {
                     break;
                 }
                 result.addAll(response.installations());
-                if (result.size() >= response.totalCount()) {
+                if (result.size() >= response.totalCount() || response.installations().size() < PER_PAGE) {
                     break;
                 }
             }
             return result;
+        } catch (AppException e) {
+            throw e;
         } catch (RestClientResponseException e) {
             log.error("GitHub /user/installations failed with status {}", e.getStatusCode().value());
             throw new AppException.Internal("GitHub /user/installations HTTP error");
@@ -193,10 +226,63 @@ public class GitHubApiClient {
         }
     }
 
+    public List<GitHubRepository> fetchUserInstallationRepositories(
+            String userAccessToken,
+            long githubInstallationId
+    ) {
+        List<GitHubRepository> result = new ArrayList<>();
+        try {
+            for (int page = 1; ; page++) {
+                if (page > MAX_PAGES) {
+                    throw new AppException.Internal(
+                            "GitHub /user/installations/{id}/repositories exceeded pagination safety limit ("
+                                    + MAX_PAGES + " pages)");
+                }
+                int currentPage = page;
+                InstallationRepositoriesResponse response = apiClient.get()
+                        .uri(uriBuilder -> uriBuilder
+                                .path("/user/installations/{installationId}/repositories")
+                                .queryParam("per_page", PER_PAGE)
+                                .queryParam("page", currentPage)
+                                .build(githubInstallationId))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userAccessToken)
+                        .retrieve()
+                        .body(InstallationRepositoriesResponse.class);
+                if (response == null || response.repositories() == null || response.repositories().isEmpty()) {
+                    break;
+                }
+                result.addAll(response.repositories());
+                if (result.size() >= response.totalCount() || response.repositories().size() < PER_PAGE) {
+                    break;
+                }
+            }
+            return result;
+        } catch (AppException e) {
+            throw e;
+        } catch (RestClientResponseException e) {
+            int status = e.getStatusCode().value();
+            if (status == HttpStatus.UNAUTHORIZED.value()) {
+                throw new GitHubTokenUnauthorizedException();
+            }
+            if (status == HttpStatus.FORBIDDEN.value() || status == HttpStatus.NOT_FOUND.value()) {
+                throw new AppException.NotFound("Installation");
+            }
+            log.error("GitHub /user/installations/{}/repositories failed with status {}", githubInstallationId, status);
+            throw new AppException.Internal("GitHub /user/installations/{id}/repositories HTTP error");
+        } catch (RestClientException e) {
+            log.error("GitHub /user/installations/{}/repositories call failed", githubInstallationId, e);
+            throw new AppException.Internal("GitHub /user/installations/{id}/repositories call failed");
+        }
+    }
+
     public List<GitHubRepository> fetchInstallationRepositories(String installationToken) {
         List<GitHubRepository> result = new ArrayList<>();
         try {
-            for (int page = 1; page <= MAX_PAGES; page++) {
+            for (int page = 1; ; page++) {
+                if (page > MAX_PAGES) {
+                    throw new AppException.Internal(
+                            "GitHub /installation/repositories exceeded pagination safety limit (" + MAX_PAGES + " pages)");
+                }
                 int currentPage = page;
                 InstallationRepositoriesResponse response = apiClient.get()
                         .uri(uriBuilder -> uriBuilder
@@ -211,17 +297,25 @@ public class GitHubApiClient {
                     break;
                 }
                 result.addAll(response.repositories());
-                if (result.size() >= response.totalCount()) {
+                if (result.size() >= response.totalCount() || response.repositories().size() < PER_PAGE) {
                     break;
                 }
             }
             return result;
+        } catch (AppException e) {
+            throw e;
         } catch (RestClientResponseException e) {
             log.error("GitHub /installation/repositories failed with status {}", e.getStatusCode().value());
             throw new AppException.Internal("GitHub /installation/repositories HTTP error");
         } catch (RestClientException e) {
             log.error("GitHub /installation/repositories call failed", e);
             throw new AppException.Internal("GitHub /installation/repositories call failed");
+        }
+    }
+
+    public static final class GitHubTokenUnauthorizedException extends RuntimeException {
+        public GitHubTokenUnauthorizedException() {
+            super("GitHub rejected user access token with 401");
         }
     }
 }

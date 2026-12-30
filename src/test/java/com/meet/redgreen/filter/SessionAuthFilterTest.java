@@ -21,6 +21,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -54,6 +55,7 @@ class SessionAuthFilterTest {
                 "http://localhost:8080",
                 "http://localhost:3000",
                 false,
+                Base64.getEncoder().encodeToString(new byte[32]),
                 new AppProperties.Session(Duration.ofDays(30), Duration.ofDays(15), Duration.ofDays(90))
         );
         filter = new SessionAuthFilter(sessionRepository, properties, Clock.fixed(NOW, ZoneOffset.UTC));

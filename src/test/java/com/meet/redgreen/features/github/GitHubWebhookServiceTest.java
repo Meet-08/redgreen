@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -39,6 +40,7 @@ class GitHubWebhookServiceTest {
                 "http://localhost:8080",
                 "http://localhost:3000",
                 false,
+                Base64.getEncoder().encodeToString(new byte[32]),
                 new AppProperties.Session(null, null, null)
         );
         store = new InMemoryStore();

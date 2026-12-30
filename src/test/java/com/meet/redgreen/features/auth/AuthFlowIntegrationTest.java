@@ -4,18 +4,23 @@ import com.meet.redgreen.features.auth.AuthDtos.OAuthContext;
 import com.meet.redgreen.features.auth.AuthDtos.UserProfile;
 import com.meet.redgreen.config.AppProperties;
 import com.meet.redgreen.error.AppException;
+import com.meet.redgreen.features.auth.SessionJdbcRepository;
 import com.meet.redgreen.features.github.GitHubApiClient;
-import com.meet.redgreen.features.github.GitHubAppService;
 import com.meet.redgreen.features.github.GitHubDtos.GitHubAccount;
 import com.meet.redgreen.features.github.GitHubDtos.GitHubInstallation;
+import com.meet.redgreen.features.github.GitHubDtos.GitHubRepository;
 import com.meet.redgreen.features.github.GitHubDtos.GitHubUser;
 import com.meet.redgreen.features.github.GitHubDtos.InstallationRecord;
+import com.meet.redgreen.features.github.GitHubDtos.RepositorySummary;
 import com.meet.redgreen.features.github.GitHubInstallationJdbcRepository;
 import com.meet.redgreen.features.github.GitHubInstallationRepository;
 import com.meet.redgreen.features.github.GitHubSetupController;
+import com.meet.redgreen.features.github.GitHubUserTokenService;
 import com.meet.redgreen.util.CookieUtils;
+import com.meet.redgreen.util.TokenCipher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -32,6 +37,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -54,6 +61,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class AuthFlowIntegrationTest {
 
     private static final Instant NOW = Instant.parse("2026-12-29T12:00:00Z");
+    private static final String TEST_ENCRYPTION_KEY = Base64.getEncoder().encodeToString(new byte[32]);
 
     private AppProperties properties;
     private ObjectMapper objectMapper;
@@ -61,6 +69,8 @@ class AuthFlowIntegrationTest {
     private MockRestServiceServer oauthServer;
     private UserRepository userRepository;
     private SessionRepository sessionRepository;
+    private SessionJdbcRepository sessionJdbcRepository;
+    private TokenCipher tokenCipher;
     private GitHubInstallationRepository installationRepository;
     private GitHubInstallationJdbcRepository installationJdbcRepository;
     private GitHubApiClient gitHubApiClient;
@@ -76,8 +86,10 @@ class AuthFlowIntegrationTest {
                 "http://localhost:8080",
                 "http://localhost:3000",
                 false,
+                TEST_ENCRYPTION_KEY,
                 new AppProperties.Session(Duration.ofDays(30), Duration.ofDays(15), Duration.ofDays(90))
         );
+        tokenCipher = new TokenCipher(TEST_ENCRYPTION_KEY);
         objectMapper = new ObjectMapper();
 
         RestClient.Builder apiBuilder = RestClient.builder().baseUrl("https://api.github.com");
@@ -91,6 +103,7 @@ class AuthFlowIntegrationTest {
         gitHubApiClient = new GitHubApiClient(apiClient, oauthClient, properties);
         userRepository = mock(UserRepository.class);
         sessionRepository = mock(SessionRepository.class);
+        sessionJdbcRepository = mock(SessionJdbcRepository.class);
         installationRepository = mock(GitHubInstallationRepository.class);
         installationJdbcRepository = mock(GitHubInstallationJdbcRepository.class);
 
@@ -105,8 +118,10 @@ class AuthFlowIntegrationTest {
                 gitHubApiClient,
                 userRepository,
                 sessionRepository,
+                sessionJdbcRepository,
                 installationRepository,
                 installationJdbcRepository,
+                tokenCipher,
                 objectMapper,
                 txTemplate,
                 Clock.fixed(NOW, ZoneOffset.UTC)
@@ -142,7 +157,9 @@ class AuthFlowIntegrationTest {
 
         assertThat(result.redirectUrl()).isEqualTo("http://localhost:3000/login?error=oauth_failed");
         assertThat(result.sessionCookie()).isNull();
-        verify(sessionRepository, never()).save(any());
+        verify(sessionJdbcRepository, never()).insertSessionWithTokens(
+                any(), any(), anyString(), any(), any(), any(), any(), any(), any()
+        );
         oauthServer.verify();
     }
 
@@ -151,7 +168,7 @@ class AuthFlowIntegrationTest {
         oauthServer.expect(method(HttpMethod.POST))
                 .andExpect(requestTo("https://github.com/login/oauth/access_token"))
                 .andRespond(withSuccess(
-                        "{\"access_token\":\"ghu_test_token\",\"token_type\":\"bearer\"}",
+                        "{\"access_token\":\"ghu_test_token\",\"expires_in\":28800,\"refresh_token\":\"ghr_test_token\",\"refresh_token_expires_in\":15897600,\"token_type\":\"bearer\"}",
                         MediaType.APPLICATION_JSON
                 ));
 
@@ -191,7 +208,23 @@ class AuthFlowIntegrationTest {
         assertThat(result.redirectUrl()).isEqualTo("http://localhost:3000/dashboard");
         assertThat(result.sessionCookie()).isNotNull();
         assertThat(result.sessionCookie().getName()).isEqualTo(CookieUtils.SESSION_COOKIE);
-        verify(sessionRepository).save(any(UserSession.class));
+        ArgumentCaptor<UUID> sessionIdCaptor = ArgumentCaptor.forClass(UUID.class);
+        ArgumentCaptor<byte[]> accessEncCaptor = ArgumentCaptor.forClass(byte[].class);
+        ArgumentCaptor<byte[]> refreshEncCaptor = ArgumentCaptor.forClass(byte[].class);
+        verify(sessionJdbcRepository).insertSessionWithTokens(
+                sessionIdCaptor.capture(),
+                eq(userId),
+                anyString(),
+                eq(NOW.plus(Duration.ofDays(30))),
+                eq(NOW),
+                accessEncCaptor.capture(),
+                eq(NOW.plusSeconds(28800L)),
+                refreshEncCaptor.capture(),
+                eq(NOW.plusSeconds(15897600L))
+        );
+        UUID persistedSessionId = sessionIdCaptor.getValue();
+        assertThat(tokenCipher.decrypt(persistedSessionId, accessEncCaptor.getValue())).isEqualTo("ghu_test_token");
+        assertThat(tokenCipher.decrypt(persistedSessionId, refreshEncCaptor.getValue())).isEqualTo("ghr_test_token");
         oauthServer.verify();
         apiServer.verify();
     }
@@ -217,7 +250,7 @@ class AuthFlowIntegrationTest {
                 .thenReturn(Optional.empty());
 
         GitHubSetupController controller = new GitHubSetupController(
-                properties, installationRepository, mock(GitHubAppService.class), gitHubApiClient
+                properties, installationRepository, mock(GitHubUserTokenService.class), gitHubApiClient
         );
         SessionPrincipal principal = new SessionPrincipal(
                 userId, 101L, "alice", "Alice", null, null, NOW,
@@ -226,6 +259,48 @@ class AuthFlowIntegrationTest {
 
         assertThatThrownBy(() -> controller.listRepositories(principal, targetInstallUuid.toString()))
                 .isInstanceOf(AppException.NotFound.class);
+    }
+
+    @Test
+    void repositoryBrowsingUsesUserScopedEndpointInsteadOfUnrestrictedInstallationToken() {
+        UUID userId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        UUID installUuid = UUID.randomUUID();
+        InstallationRecord orgInstall = new InstallationRecord(
+                installUuid, 555L, 900L, "acme", "ORGANIZATION", GitHubInstallationRepository.STATUS_ACTIVE
+        );
+        when(installationRepository.findLinkedByUserIdAndId(userId, installUuid))
+                .thenReturn(Optional.of(orgInstall));
+
+        GitHubUserTokenService tokenService = mock(GitHubUserTokenService.class);
+        when(tokenService.executeWithUserToken(eq(sessionId), any()))
+                .thenAnswer(inv -> {
+                    @SuppressWarnings("unchecked")
+                    java.util.function.Function<String, Object> fn = inv.getArgument(1);
+                    return fn.apply("ghu_scoped_user_token");
+                });
+
+        apiServer.expect(requestTo("https://api.github.com/user/installations/555/repositories?per_page=100&page=1"))
+                .andRespond(withSuccess("""
+                        {
+                          "total_count": 1,
+                          "repositories": [
+                            {"id": 77, "full_name": "acme/allowed-repo", "default_branch": "main", "private": true}
+                          ]
+                        }
+                        """, MediaType.APPLICATION_JSON));
+
+        GitHubSetupController controller = new GitHubSetupController(
+                properties, installationRepository, tokenService, gitHubApiClient
+        );
+        SessionPrincipal principal = new SessionPrincipal(
+                userId, 101L, "alice", "Alice", null, null, NOW,
+                sessionId, NOW, NOW.plus(Duration.ofDays(30)), SessionPrincipal.AuthMethod.COOKIE
+        );
+
+        List<RepositorySummary> repos = controller.listRepositories(principal, installUuid.toString());
+        assertThat(repos).containsExactly(new RepositorySummary(77L, "acme/allowed-repo", "main", true));
+        apiServer.verify();
     }
 
     @Test

@@ -12,6 +12,7 @@ public record AppProperties(
         String backendBaseUrl,
         String frontendUrl,
         Boolean cookieSecure,
+        String tokenEncryptionKey,
         Session session
 ) {
     public AppProperties {
@@ -21,9 +22,24 @@ public record AppProperties(
         backendBaseUrl = requireAndStripTrailingSlash(backendBaseUrl, "app.backend-base-url (BACKEND_BASE_URL)");
         frontendUrl = requireAndStripTrailingSlash(frontendUrl, "app.frontend-url (FRONTEND_URL)");
         cookieSecure = cookieSecure == null ? Boolean.TRUE : cookieSecure;
+        if (tokenEncryptionKey == null || tokenEncryptionKey.isBlank()) {
+            throw new IllegalStateException(
+                    "app.token-encryption-key (APP_TOKEN_ENCRYPTION_KEY) must not be blank");
+        }
+        tokenEncryptionKey = tokenEncryptionKey.trim();
         session = session == null ? new Session(null, null, null) : session;
         // Validate frontendUrl produces a valid origin
         extractOrigin(frontendUrl);
+    }
+
+    @Override
+    public String toString() {
+        return "AppProperties[github=" + github
+                + ", backendBaseUrl=" + backendBaseUrl
+                + ", frontendUrl=" + frontendUrl
+                + ", cookieSecure=" + cookieSecure
+                + ", tokenEncryptionKey=[REDACTED]"
+                + ", session=" + session + "]";
     }
 
     public boolean isCookieSecure() {
@@ -102,6 +118,18 @@ public record AppProperties(
             oauthBaseUrl = (oauthBaseUrl == null || oauthBaseUrl.isBlank())
                     ? "https://github.com"
                     : requireAndStripTrailingSlash(oauthBaseUrl, "app.github.oauth-base-url");
+        }
+
+        @Override
+        public String toString() {
+            return "GitHub[appId=" + appId
+                    + ", clientId=" + clientId
+                    + ", clientSecret=[REDACTED]"
+                    + ", webhookSecret=[REDACTED]"
+                    + ", privateKeyPath=" + privateKeyPath
+                    + ", privateKeyBase64=" + (privateKeyBase64 == null ? "null" : "[REDACTED]")
+                    + ", apiBaseUrl=" + apiBaseUrl
+                    + ", oauthBaseUrl=" + oauthBaseUrl + "]";
         }
 
         private static String requireNonBlank(String value, String name) {

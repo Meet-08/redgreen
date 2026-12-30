@@ -17,9 +17,21 @@ public final class GitHubDtos {
     public record OAuthTokenResponse(
             @JsonProperty("access_token") String accessToken,
             @JsonProperty("token_type") String tokenType,
+            @JsonProperty("expires_in") Long expiresIn,
+            @JsonProperty("refresh_token") String refreshToken,
+            @JsonProperty("refresh_token_expires_in") Long refreshTokenExpiresIn,
             String error,
             @JsonProperty("error_description") String errorDescription
     ) {
+        @Override
+        public String toString() {
+            return "OAuthTokenResponse[tokenType=" + tokenType
+                    + ", expiresIn=" + expiresIn
+                    + ", refreshTokenExpiresIn=" + refreshTokenExpiresIn
+                    + ", hasAccessToken=" + (accessToken != null && !accessToken.isBlank())
+                    + ", hasRefreshToken=" + (refreshToken != null && !refreshToken.isBlank())
+                    + ", error=" + error + "]";
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
