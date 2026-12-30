@@ -22,8 +22,11 @@ public class GlobalExceptionHandler {
         } else {
             log.warn("Request rejected [{}]: {}", ex.status().value(), ex.getMessage());
         }
+        Map<String, String> body = ex.code() == null
+                ? Map.of("error", ex.publicMessage())
+                : Map.of("error", ex.publicMessage(), "code", ex.code());
         return ResponseEntity.status(ex.status())
-                .body(Map.of("error", ex.publicMessage()));
+                .body(body);
     }
 
     @ExceptionHandler(EmptyResultDataAccessException.class)

@@ -8,4 +8,31 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  ai:
+    openai:
+      base-url: ${AZURE_OPENAI_BASE_URL}
+      api-key: ${AZURE_OPENAI_API_KEY}
+      deployment-name: ${AZURE_OPENAI_MODEL}
+      chat:
+        api: responses
+      responses:
+        reasoning-effort: medium
 
+app:
+  github:
+    app-id: ${GITHUB_APP_ID}
+    client-id: ${GITHUB_CLIENT_ID}
+    client-secret: ${GITHUB_CLIENT_SECRET}
+    webhook-secret: ${GITHUB_WEBHOOK_SECRET}
+    private-key-path: ${GITHUB_APP_PRIVATE_KEY_PATH:}
+    private-key-base64: ${GITHUB_APP_PRIVATE_KEY_BASE64:}
+    api-base-url: ${GITHUB_API_BASE_URL:https://api.github.com}
+    oauth-base-url: ${GITHUB_OAUTH_BASE_URL:https://github.com}
+  backend-base-url: ${BACKEND_BASE_URL:http://localhost:8080}
+  frontend-url: ${FRONTEND_URL:http://localhost:3000}
+  cookie-secure: ${APP_COOKIE_SECURE:true}
+  token-encryption-key: ${APP_TOKEN_ENCRYPTION_KEY}
+  session:
+    ttl: ${APP_SESSION_TTL:30d}
+    sliding-threshold: ${APP_SESSION_SLIDING_THRESHOLD:15d}
+    max-age: ${APP_SESSION_MAX_AGE:90d}
