@@ -161,10 +161,12 @@ class SessionAuthFilterTest {
     void skipsPublicEndpoints() {
         MockHttpServletRequest webhook = new MockHttpServletRequest("POST", "/webhooks/github");
         MockHttpServletRequest login = new MockHttpServletRequest("GET", "/api/v1/auth/github/login");
+        MockHttpServletRequest otlpResolve = new MockHttpServletRequest("GET", "/internal/otlp/resolve");
         MockHttpServletRequest me = new MockHttpServletRequest("GET", "/api/v1/auth/me");
 
         assertThat(filter.shouldNotFilter(webhook)).isTrue();
         assertThat(filter.shouldNotFilter(login)).isTrue();
+        assertThat(filter.shouldNotFilter(otlpResolve)).isTrue();
         assertThat(filter.shouldNotFilter(me)).isFalse();
     }
 

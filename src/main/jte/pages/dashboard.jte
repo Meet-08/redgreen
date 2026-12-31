@@ -1,9 +1,12 @@
 @import java.util.List
+@import java.util.Map
+@import java.util.UUID
 @import com.meet.redgreen.features.auth.SessionPrincipal
 @import com.meet.redgreen.features.projects.ProjectDtos.ProjectSummary
 @import com.meet.redgreen.features.ui.UiThemes.ThemeOption
 @param SessionPrincipal user
 @param List<ProjectSummary> projects
+@param Map<UUID, Long> openIncidentCounts = java.util.Map.of()
 @param String activeNav = "dashboard"
 @param List<ThemeOption> themes
 @param String defaultTheme = "snow"
@@ -48,12 +51,14 @@
                 <tr>
                   <th scope="col">Project</th>
                   <th scope="col">Status</th>
+                  <th scope="col">Open</th>
                   <th scope="col">API Key</th>
                   <th scope="col" class="actions-cell">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 @for(ProjectSummary p : projects)
+                  !{var openCount = openIncidentCounts.getOrDefault(p.id(), 0L);}
                   <tr>
                     <th scope="row">
                       <div class="cell-title">${p.name()}</div>
@@ -71,6 +76,18 @@
                           <span>Inactive</span>
                         </span>
                       @endif
+                    </td>
+                    <td data-label="Open">
+                      <a href="/incidents?project=${p.id().toString()}" class="incident-count-link">
+                        @if(openCount > 0)
+                          <span class="badge badge-inactive">
+                            <span class="badge-dot" aria-hidden="true"></span>
+                            <span>${openCount} open</span>
+                          </span>
+                        @else
+                          <span class="muted">0</span>
+                        @endif
+                      </a>
                     </td>
                     <td data-label="Key">
                       <span class="code-pill" data-prefix-for="${p.id().toString()}">${p.apiKeyPrefix()}&hellip;</span>

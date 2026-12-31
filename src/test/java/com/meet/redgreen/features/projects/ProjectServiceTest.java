@@ -8,6 +8,7 @@ import com.meet.redgreen.features.github.GitHubApiClient;
 import com.meet.redgreen.features.github.GitHubDtos.InstallationRecord;
 import com.meet.redgreen.features.github.GitHubInstallationRepository;
 import com.meet.redgreen.features.github.GitHubUserTokenService;
+import com.meet.redgreen.features.openobserve.OtlpStreamResolverService;
 import com.meet.redgreen.features.projects.ProjectDtos.CreateProjectRequest;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectCreatedResponse;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectSummary;
@@ -62,6 +63,7 @@ class ProjectServiceTest {
     private ProjectJdbcRepository projectJdbcRepository;
     private GitHubInstallationRepository installationRepository;
     private GitHubUserTokenService tokenService;
+    private OtlpStreamResolverService otlpStreamResolverService;
     private TransactionTemplate transactionTemplate;
     private MockRestServiceServer apiServer;
     private ProjectService service;
@@ -83,6 +85,7 @@ class ProjectServiceTest {
         projectJdbcRepository = mock(ProjectJdbcRepository.class);
         installationRepository = mock(GitHubInstallationRepository.class);
         tokenService = mock(GitHubUserTokenService.class);
+        otlpStreamResolverService = mock(OtlpStreamResolverService.class);
         transactionTemplate = mock(TransactionTemplate.class);
 
         when(transactionTemplate.execute(any())).thenAnswer(inv -> {
@@ -125,6 +128,7 @@ class ProjectServiceTest {
                 installationRepository,
                 tokenService,
                 apiClient,
+                otlpStreamResolverService,
                 transactionTemplate
         );
     }
@@ -556,6 +560,7 @@ class ProjectServiceTest {
 
         ArgumentCaptor<String> hashCaptor = ArgumentCaptor.forClass(String.class);
         verify(projectJdbcRepository).rotateApiKey(eq(projectId), eq(userId), eq(response.apiKeyPrefix()), hashCaptor.capture());
+        verify(otlpStreamResolverService).evictByStream("rg_orders_api_deadbeef");
         assertThat(hashCaptor.getValue()).isEqualTo(CryptoUtils.sha256Hex(response.apiKey()));
         apiServer.verify();
     }
@@ -632,6 +637,7 @@ class ProjectServiceTest {
 
         assertThat(service.deactivateProject(principal, activeId.toString()).isActive()).isFalse();
         verify(projectJdbcRepository).deactivateByIdAndCreatedByUserId(activeId, userId);
+        verify(otlpStreamResolverService).evictByStream("rg_orders_api_deadbeef");
     }
 
     @Test
@@ -660,6 +666,7 @@ class ProjectServiceTest {
 
         service.deleteProject(principal, inactiveId.toString());
         verify(projectJdbcRepository).deleteInactiveByIdAndCreatedByUserId(inactiveId, userId);
+        verify(otlpStreamResolverService).evictByStream("rg_orders_api_deadbeef");
     }
 
     @Test

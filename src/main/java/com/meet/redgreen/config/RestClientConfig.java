@@ -9,7 +9,9 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 
 @Configuration
 public class RestClientConfig {
@@ -34,6 +36,19 @@ public class RestClientConfig {
     public RestClient githubOAuthRestClient(AppProperties properties) {
         return createBaseBuilder(properties.github().oauthBaseUrl())
                 .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
+                .defaultHeader(HttpHeaders.USER_AGENT, USER_AGENT)
+                .build();
+    }
+
+    @Bean
+    @Qualifier("openObserveRestClient")
+    public RestClient openObserveRestClient(OpenObserveProperties properties) {
+        String rawCredentials = properties.searchUser() + ":" + properties.searchPassword();
+        String basicAuth = Base64.getEncoder().encodeToString(rawCredentials.getBytes(StandardCharsets.UTF_8));
+        return createBaseBuilder(properties.baseUrl())
+                .defaultHeader(HttpHeaders.AUTHORIZATION, "Basic " + basicAuth)
+                .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
+                .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .defaultHeader(HttpHeaders.USER_AGENT, USER_AGENT)
                 .build();
     }

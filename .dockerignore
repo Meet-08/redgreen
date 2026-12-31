@@ -1,0 +1,15 @@
+.git
+.gitignore
+.gradle
+.idea
+.docker-data
+.env
+.env.*
+*.pem
+redgreen-pkcs8.pem
+build
+jte-classes
+out
+deploy
+HELP.md
+*.iml

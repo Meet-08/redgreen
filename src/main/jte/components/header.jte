@@ -39,6 +39,11 @@
           </a>
         </li>
         <li>
+          <a class="nav-link" href="/incidents" aria-current="${"incidents".equals(activeNav) ? "page" : null}">
+            Incidents
+          </a>
+        </li>
+        <li>
           <a class="nav-link" href="/projects/new" aria-current="${"connect".equals(activeNav) ? "page" : null}">
             Connect repository
           </a>

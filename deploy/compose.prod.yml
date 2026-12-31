@@ -1,0 +1,73 @@
+# Production EC2 Docker Compose stack.
+# PostgreSQL runs externally (e.g. RDS / managed Postgres).
+# Only Caddy publishes ports (80/443); backend and OpenObserve stay on the private network.
+# Fix sandbox containers (when enabled) MUST run with --network none and MUST NOT join `internal`.
+
+services:
+  caddy:
+    image: 'caddy:2-alpine'
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - openobserve
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      - 'APP_DOMAIN=${APP_DOMAIN}'
+      - 'OTLP_DOMAIN=${OTLP_DOMAIN}'
+      - 'OPENOBSERVE_ORG=${OPENOBSERVE_ORG:-default}'
+      - 'OPENOBSERVE_INGEST_AUTH_BASIC=${OPENOBSERVE_INGEST_AUTH_BASIC}'
+      - 'OTLP_PROXY_SHARED_SECRET=${OTLP_PROXY_SHARED_SECRET}'
+    volumes:
+      - './Caddyfile:/etc/caddy/Caddyfile:ro'
+      - 'caddy_data:/data'
+      - 'caddy_config:/config'
+    networks:
+      - internal
+
+  backend:
+    image: '${BACKEND_IMAGE}'
+    restart: unless-stopped
+    depends_on:
+      - openobserve
+    expose:
+      - '8080'
+    env_file:
+      - '${ENV_FILE:-../.env}'
+    environment:
+      - 'OPENOBSERVE_BASE_URL=http://openobserve:5080'
+      - 'APP_COOKIE_SECURE=true'
+      - 'JTE_DEV_MODE=false'
+      - 'JTE_PRECOMPILED=true'
+    mem_limit: '${BACKEND_MEM_LIMIT:-2g}'
+    networks:
+      - internal
+
+  openobserve:
+    image: '${OPENOBSERVE_IMAGE:-public.ecr.aws/zinclabs/openobserve:v1.3.0}'
+    restart: unless-stopped
+    expose:
+      - '5080'
+    # Uncomment only for temporary SSH tunneling of the Web UI:
+    # ports:
+    #   - '127.0.0.1:5080:5080'
+    environment:
+      - 'ZO_ROOT_USER_EMAIL=${OPENOBSERVE_ADMIN_EMAIL}'
+      - 'ZO_ROOT_USER_PASSWORD=${OPENOBSERVE_ADMIN_PASSWORD}'
+      - 'ZO_DATA_DIR=/data'
+      - 'ZO_LOCAL_MODE=true'
+      - 'ZO_COMPACT_DATA_RETENTION_DAYS=7'
+    volumes:
+      - '${OPENOBSERVE_DATA_DIR:-/mnt/openobserve}:/data'
+    mem_limit: '${OPENOBSERVE_MEM_LIMIT:-2g}'
+    networks:
+      - internal
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:
+    driver: bridge

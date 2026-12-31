@@ -22,13 +22,41 @@ services:
       - './.docker-data/mailpit:/data'
 
   openobserve:
-    image: 'public.ecr.aws/zinclabs/openobserve:latest'
+    image: 'public.ecr.aws/zinclabs/openobserve:v1.3.0'
+    expose:
+      - '5080'
+    # Loopback only for local Web UI access; never publish 5080 on 0.0.0.0
     ports:
-      - '5080:5080' # Web UI & API
+      - '127.0.0.1:5080:5080'
     environment:
       - 'ZO_ROOT_USER_EMAIL=${OPENOBSERVE_ADMIN_EMAIL}'
       - 'ZO_ROOT_USER_PASSWORD=${OPENOBSERVE_ADMIN_PASSWORD}'
       - 'ZO_DATA_DIR=/data'
       - 'ZO_LOCAL_MODE=true'
+      - 'ZO_COMPACT_DATA_RETENTION_DAYS=7'
     volumes:
       - './.docker-data/openobserve:/data'
+    networks:
+      - internal
+
+  otlp-proxy:
+    image: 'caddy:2-alpine'
+    depends_on:
+      - openobserve
+    ports:
+      - '4318:4318' # OTLP/HTTP reverse proxy (logs, traces, metrics)
+    environment:
+      - 'OPENOBSERVE_ORG=${OPENOBSERVE_ORG:-default}'
+      - 'OPENOBSERVE_INGEST_AUTH_BASIC=${OPENOBSERVE_INGEST_AUTH_BASIC}'
+      - 'OTLP_PROXY_SHARED_SECRET=${OTLP_PROXY_SHARED_SECRET}'
+      - 'REDGREEN_RESOLVE_UPSTREAM=${REDGREEN_RESOLVE_UPSTREAM:-http://host.docker.internal:8080}'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    volumes:
+      - './deploy/Caddyfile.local:/etc/caddy/Caddyfile:ro'
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
