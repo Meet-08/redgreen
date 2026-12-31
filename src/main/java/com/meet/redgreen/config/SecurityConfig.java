@@ -72,6 +72,7 @@ public class SecurityConfig {
                                 "/webhooks/github",
                                 "/api/v1/errors",
                                 "/api/v1/approvals/**",
+                                "/internal/otlp/resolve",
                                 "/actuator/health",
                                 "/login",
                                 "/setup/pending",

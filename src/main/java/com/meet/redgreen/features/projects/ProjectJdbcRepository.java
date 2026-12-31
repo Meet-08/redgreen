@@ -143,6 +143,45 @@ public class ProjectJdbcRepository {
                 .optional();
     }
 
+    /**
+     * Narrow lookup for internal OTLP stream resolution.
+     * Keeps api_key_hash out of general project summary queries.
+     */
+    public Optional<String> findActiveStreamByApiKeyHash(String apiKeyHash) {
+        return jdbcClient.sql("""
+                        SELECT openobserve_stream
+                        FROM projects
+                        WHERE api_key_hash = :apiKeyHash
+                          AND is_active = TRUE
+                        """)
+                .param("apiKeyHash", apiKeyHash)
+                .query(String.class)
+                .optional();
+    }
+
+    /**
+     * Narrow lookup for error ingestion authenticated by X-RedGreen-Key.
+     * Keeps api_key_hash out of general project summary queries.
+     */
+    public Optional<ActiveIngestionProject> findActiveForIngestionByApiKeyHash(String apiKeyHash) {
+        return jdbcClient.sql("""
+                        SELECT id, openobserve_stream, alert_email
+                        FROM projects
+                        WHERE api_key_hash = :apiKeyHash
+                          AND is_active = TRUE
+                        """)
+                .param("apiKeyHash", apiKeyHash)
+                .query((rs, rowNum) -> new ActiveIngestionProject(
+                        rs.getObject("id", UUID.class),
+                        rs.getString("openobserve_stream"),
+                        rs.getString("alert_email")
+                ))
+                .optional();
+    }
+
+    public record ActiveIngestionProject(UUID id, String openobserveStream, String alertEmail) {
+    }
+
     public int rotateApiKey(UUID projectId, UUID userId, String apiKeyPrefix, String apiKeyHash) {
         return jdbcClient.sql("""
                         UPDATE projects

@@ -1,0 +1,52 @@
+# Production EC2 Caddyfile (automatic HTTPS via Let's Encrypt).
+# Topology: PostgreSQL runs externally (e.g. RDS).
+# This EC2 runs Caddy + RedGreen backend (+ sandbox runner) + OpenObserve.
+
+{$APP_DOMAIN} {
+	# Never expose the internal OTLP resolver endpoint publicly.
+	handle /internal/* {
+		respond 404
+	}
+
+	handle {
+		reverse_proxy backend:8080
+	}
+}
+
+{$OTLP_DOMAIN} {
+	@otlp {
+		method POST
+		path /v1/logs /v1/traces /v1/metrics
+	}
+
+	handle @otlp {
+		request_body {
+			max_size 10MB
+		}
+
+		# Strip client-supplied auth/routing headers before resolving
+		request_header -Authorization
+		request_header -stream-name
+		request_header -organization
+		request_header -X-OpenObserve-Stream
+
+		forward_auth backend:8080 {
+			uri /internal/otlp/resolve
+			header_up X-Internal-Proxy-Secret {$OTLP_PROXY_SHARED_SECRET}
+			header_up X-RedGreen-Key {header.X-RedGreen-Key}
+			copy_headers X-OpenObserve-Stream>stream-name
+		}
+
+		rewrite * /api/{$OPENOBSERVE_ORG}{uri}
+
+		reverse_proxy openobserve:5080 {
+			header_up Authorization "Basic {$OPENOBSERVE_INGEST_AUTH_BASIC}"
+			header_up -organization
+			header_up -X-RedGreen-Key
+			header_up -X-Internal-Proxy-Secret
+			header_up -X-OpenObserve-Stream
+		}
+	}
+
+	respond 404
+}

@@ -7,6 +7,7 @@ import com.meet.redgreen.features.github.GitHubDtos.GitHubRepository;
 import com.meet.redgreen.features.github.GitHubDtos.InstallationRecord;
 import com.meet.redgreen.features.github.GitHubInstallationRepository;
 import com.meet.redgreen.features.github.GitHubUserTokenService;
+import com.meet.redgreen.features.openobserve.OtlpStreamResolverService;
 import com.meet.redgreen.features.projects.ProjectDtos.CreateProjectRequest;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectCreatedResponse;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectSummary;
@@ -52,6 +53,7 @@ public class ProjectService {
     private final GitHubInstallationRepository installationRepository;
     private final GitHubUserTokenService gitHubUserTokenService;
     private final GitHubApiClient gitHubApiClient;
+    private final OtlpStreamResolverService otlpStreamResolverService;
     private final TransactionTemplate transactionTemplate;
 
     public ProjectCreatedResponse createProject(SessionPrincipal principal, CreateProjectRequest request) {
@@ -154,6 +156,7 @@ public class ProjectService {
         if (updated == 0) {
             throw new AppException.Conflict("Cannot rotate API key for an inactive project");
         }
+        otlpStreamResolverService.evictByStream(project.openobserveStream());
         log.info("Rotated API key for project id={} newPrefix={}", project.id(), generatedKey.prefix());
         return new RotateKeyResponse(project.id(), generatedKey.prefix(), generatedKey.plaintextKey());
     }
@@ -168,6 +171,7 @@ public class ProjectService {
             return project;
         }
         projectJdbcRepository.deactivateByIdAndCreatedByUserId(project.id(), principal.userId());
+        otlpStreamResolverService.evictByStream(project.openobserveStream());
         log.info("Deactivated project id={} repo={}", project.id(), project.repoFullName());
         return projectJdbcRepository.findSummaryByIdAndCreatedByUserId(project.id(), principal.userId())
                 .orElseThrow(() -> new AppException.NotFound("Project"));
@@ -190,6 +194,7 @@ public class ProjectService {
         if (deleted == 0) {
             throw new AppException.Conflict("Deactivate the project before deleting it");
         }
+        otlpStreamResolverService.evictByStream(project.openobserveStream());
         log.info("Deleted inactive project id={} repo={}", project.id(), project.repoFullName());
     }
 

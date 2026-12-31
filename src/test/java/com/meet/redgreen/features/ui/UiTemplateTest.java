@@ -2,6 +2,8 @@ package com.meet.redgreen.features.ui;
 
 import com.meet.redgreen.features.auth.SessionPrincipal;
 import com.meet.redgreen.features.auth.SessionPrincipal.AuthMethod;
+import com.meet.redgreen.features.incidents.IncidentDtos.IncidentDetail;
+import com.meet.redgreen.features.incidents.IncidentDtos.IncidentSummary;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectSummary;
 import com.meet.redgreen.features.ui.UiController.InstallationOption;
 import gg.jte.ContentType;
@@ -182,5 +184,154 @@ class UiTemplateTest {
                 .contains("data-theme=\"snow\"")
                 .contains("Installation requested")
                 .contains("href=\"/dashboard\"");
+    }
+
+    @Test
+    void dashboardShowsOpenIncidentCountBadgeAndIncidentsNavLink() {
+        UUID userId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        SessionPrincipal user = new SessionPrincipal(
+                userId, 101L, "alice", "Alice", "alice@acme.com", null, NOW,
+                UUID.randomUUID(), NOW, NOW.plus(Duration.ofDays(30)), AuthMethod.COOKIE
+        );
+        ProjectSummary project = new ProjectSummary(
+                projectId, "orders-api-a1b2c3d4", "Orders API", "rg_live_a1b2c3d4",
+                UUID.randomUUID(), 77L, "acme/orders-api", "main", "alice@acme.com",
+                "rg_orders_api_a1b2c3d4", true, userId, NOW, NOW
+        );
+
+        StringOutput output = new StringOutput();
+        engine.render("pages/dashboard.jte", Map.of(
+                "user", user,
+                "projects", List.of(project),
+                "openIncidentCounts", Map.of(projectId, 3L),
+                "activeNav", "dashboard",
+                "themes", UiThemes.ALL,
+                "defaultTheme", UiThemes.DEFAULT_THEME_ID,
+                "allowedThemesCsv", UiThemes.ALLOWED_IDS_CSV
+        ), output);
+
+        assertThat(output.toString())
+                .contains("href=\"/incidents\"")
+                .contains("href=\"/incidents?project=" + projectId + "\"")
+                .contains("3 open");
+    }
+
+    @Test
+    void incidentsListRendersRowsFiltersAndEscapesContent() {
+        UUID userId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID incidentId = UUID.randomUUID();
+        SessionPrincipal user = new SessionPrincipal(
+                userId, 101L, "alice", "Alice", "alice@acme.com", null, NOW,
+                UUID.randomUUID(), NOW, NOW.plus(Duration.ofDays(30)), AuthMethod.COOKIE
+        );
+        ProjectSummary project = new ProjectSummary(
+                projectId, "orders-api-a1b2c3d4", "Orders API", "rg_live_a1b2c3d4",
+                UUID.randomUUID(), 77L, "acme/orders-api", "main", "alice@acme.com",
+                "rg_orders_api_a1b2c3d4", true, userId, NOW, NOW
+        );
+        IncidentSummary inc = new IncidentSummary(
+                incidentId, projectId, "Orders API", "acme/orders-api", "staging",
+                "a".repeat(64), "DETECTED", "CRITICAL", "4bf92f3577b34da6a3ce929d0e0e4736",
+                "<script>x</script>Panic", "boom", "POST", "/api/orders/checkout",
+                14L, NOW, NOW
+        );
+
+        StringOutput output = new StringOutput();
+        engine.render("pages/incidents.jte", Map.ofEntries(
+                Map.entry("user", user),
+                Map.entry("incidents", List.of(inc)),
+                Map.entry("projects", List.of(project)),
+                Map.entry("statuses", List.of("DETECTED", "RESOLVED")),
+                Map.entry("environments", List.of("production", "staging")),
+                Map.entry("selectedProject", projectId.toString()),
+                Map.entry("selectedStatus", "DETECTED"),
+                Map.entry("selectedEnvironment", "staging"),
+                Map.entry("activeNav", "incidents"),
+                Map.entry("themes", UiThemes.ALL),
+                Map.entry("defaultTheme", UiThemes.DEFAULT_THEME_ID),
+                Map.entry("allowedThemesCsv", UiThemes.ALLOWED_IDS_CSV)
+        ), output);
+
+        String html = output.toString();
+        assertThat(html)
+                .contains("href=\"/incidents/" + incidentId + "\"")
+                .contains("aria-current=\"page\"")
+                .contains("POST /api/orders/checkout")
+                .contains("CRITICAL")
+                .contains("14")
+                .contains("staging")
+                .doesNotContain("<script>x</script>")
+                .contains("&lt;script&gt;x&lt;/script&gt;Panic");
+    }
+
+    @Test
+    void incidentsListRendersEmptyStateWhenNoneFound() {
+        UUID userId = UUID.randomUUID();
+        SessionPrincipal user = new SessionPrincipal(
+                userId, 101L, "alice", "Alice", "alice@acme.com", null, NOW,
+                UUID.randomUUID(), NOW, NOW.plus(Duration.ofDays(30)), AuthMethod.COOKIE
+        );
+
+        StringOutput output = new StringOutput();
+        engine.render("pages/incidents.jte", Map.ofEntries(
+                Map.entry("user", user),
+                Map.entry("incidents", List.of()),
+                Map.entry("projects", List.of()),
+                Map.entry("statuses", List.of("DETECTED")),
+                Map.entry("environments", List.of()),
+                Map.entry("selectedProject", ""),
+                Map.entry("selectedStatus", ""),
+                Map.entry("selectedEnvironment", ""),
+                Map.entry("activeNav", "incidents"),
+                Map.entry("themes", UiThemes.ALL),
+                Map.entry("defaultTheme", UiThemes.DEFAULT_THEME_ID),
+                Map.entry("allowedThemesCsv", UiThemes.ALLOWED_IDS_CSV)
+        ), output);
+
+        assertThat(output.toString()).contains("No incidents found");
+    }
+
+    @Test
+    void incidentDetailRendersStackTraceContextAndEscapesHtml() {
+        UUID userId = UUID.randomUUID();
+        UUID incidentId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        SessionPrincipal user = new SessionPrincipal(
+                userId, 101L, "alice", "Alice", "alice@acme.com", null, NOW,
+                UUID.randomUUID(), NOW, NOW.plus(Duration.ofDays(30)), AuthMethod.COOKIE
+        );
+        IncidentDetail detail = new IncidentDetail(
+                incidentId, projectId, "Orders API", "acme/orders-api", "staging",
+                "b".repeat(64), "DETECTED", "HIGH", "4bf92f3577b34da6a3ce929d0e0e4736",
+                "panic", "unwrap on None", "thread 'main' panicked <img src=x onerror=alert(1)>",
+                "POST", "/api/orders/checkout", "abcdef1234", null, null, null, null,
+                "{\"order_id\":\"ord_42\"}", 5L, NOW, null, null, NOW, NOW
+        );
+
+        StringOutput output = new StringOutput();
+        engine.render("pages/incident-detail.jte", Map.of(
+                "user", user,
+                "incident", detail,
+                "prettyContextJson", "{\n  \"order_id\" : \"ord_42\"\n}",
+                "activeNav", "incidents",
+                "themes", UiThemes.ALL,
+                "defaultTheme", UiThemes.DEFAULT_THEME_ID,
+                "allowedThemesCsv", UiThemes.ALLOWED_IDS_CSV
+        ), output);
+
+        String html = output.toString();
+        assertThat(html)
+                .contains("id=\"incident-fingerprint\"")
+                .contains("id=\"incident-trace-id\"")
+                .contains("id=\"incident-stack-trace\"")
+                .contains("4bf92f3577b34da6a3ce929d0e0e4736")
+                .contains("abcdef1234")
+                .contains("5 events")
+                .contains("ord_42")
+                .doesNotContain("<img src=x onerror=alert(1)>")
+                .contains("&lt;img src=x onerror=alert(1)&gt;")
+                .contains("Sanitized request context");
     }
 }
