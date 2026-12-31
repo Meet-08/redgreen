@@ -7,7 +7,7 @@ import com.meet.redgreen.features.auth.AuthService;
 import com.meet.redgreen.features.auth.SessionPrincipal;
 import com.meet.redgreen.features.github.GitHubInstallationRepository;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentDetail;
-import com.meet.redgreen.features.incidents.IncidentDtos.IncidentSummary;
+import com.meet.redgreen.features.incidents.IncidentDtos.IncidentPage;
 import com.meet.redgreen.features.incidents.IncidentJdbcRepository;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectSummary;
 import com.meet.redgreen.features.projects.ProjectService;
@@ -86,27 +86,42 @@ public class UiController {
             @RequestParam(name = "project", required = false) String projectParam,
             @RequestParam(name = "status", required = false) String statusParam,
             @RequestParam(name = "environment", required = false) String envParam,
+            @RequestParam(name = "page", required = false) String pageParam,
             Model model
     ) {
         UUID projectId = parseOptionalUuid(projectParam);
         String status = normalizeOptionalStatus(statusParam);
         String environment = normalizeOptionalEnvironment(envParam);
+        int page = parsePageNumber(pageParam);
 
         List<ProjectSummary> projects = projectService.listProjects(principal);
         List<String> environments = incidentJdbcRepository.findDistinctEnvironmentsForOwner(principal.userId());
-        List<IncidentSummary> incidents = incidentJdbcRepository.findByOwner(
-                principal.userId(), projectId, status, environment
+        IncidentPage incidentPage = incidentJdbcRepository.findByOwner(
+                principal.userId(), projectId, status, environment, page, IncidentJdbcRepository.DEFAULT_PAGE_SIZE
         );
+
+        String selectedProject = projectId == null ? "" : projectId.toString();
+        String selectedStatus = status == null ? "" : status;
+        String selectedEnvironment = environment == null ? "" : environment;
 
         addThemeAttributes(model);
         model.addAttribute("user", principal);
-        model.addAttribute("incidents", incidents);
+        model.addAttribute("incidents", incidentPage.items());
         model.addAttribute("projects", projects);
         model.addAttribute("statuses", INCIDENT_STATUSES);
         model.addAttribute("environments", environments);
-        model.addAttribute("selectedProject", projectId == null ? "" : projectId.toString());
-        model.addAttribute("selectedStatus", status == null ? "" : status);
-        model.addAttribute("selectedEnvironment", environment == null ? "" : environment);
+        model.addAttribute("selectedProject", selectedProject);
+        model.addAttribute("selectedStatus", selectedStatus);
+        model.addAttribute("selectedEnvironment", selectedEnvironment);
+        model.addAttribute("page", incidentPage.page());
+        model.addAttribute("hasPrevious", incidentPage.hasPrevious());
+        model.addAttribute("hasNext", incidentPage.hasNext());
+        model.addAttribute("prevPageUrl", incidentPage.hasPrevious()
+                ? buildIncidentsPageUrl(selectedProject, selectedStatus, selectedEnvironment, incidentPage.page() - 1)
+                : "");
+        model.addAttribute("nextPageUrl", incidentPage.hasNext()
+                ? buildIncidentsPageUrl(selectedProject, selectedStatus, selectedEnvironment, incidentPage.page() + 1)
+                : "");
         model.addAttribute("activeNav", "incidents");
         return "pages/incidents";
     }
@@ -227,6 +242,34 @@ public class UiController {
         }
         String upper = raw.trim().toUpperCase(Locale.ROOT);
         return INCIDENT_STATUSES.contains(upper) ? upper : null;
+    }
+
+    private static int parsePageNumber(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return 1;
+        }
+        try {
+            return Math.max(1, Integer.parseInt(raw.trim()));
+        } catch (NumberFormatException e) {
+            return 1;
+        }
+    }
+
+    private static String buildIncidentsPageUrl(String project, String status, String environment, int page) {
+        UriComponentsBuilder builder = UriComponentsBuilder.fromPath("/incidents");
+        if (!project.isEmpty()) {
+            builder.queryParam("project", project);
+        }
+        if (!status.isEmpty()) {
+            builder.queryParam("status", status);
+        }
+        if (!environment.isEmpty()) {
+            builder.queryParam("environment", environment);
+        }
+        if (page > 1) {
+            builder.queryParam("page", page);
+        }
+        return builder.build().encode().toUriString();
     }
 
     private static String normalizeOptionalEnvironment(String raw) {

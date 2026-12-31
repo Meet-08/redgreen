@@ -5,6 +5,7 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -87,7 +88,7 @@ public final class StackTraceParser {
 
         ParsedComponents parsed = detectAndParse(lines);
 
-        String fingerprintType = firstNonBlank(parsed.errorType(), explicitErrorType, "UnknownError");
+        String fingerprintType = firstNonBlank(parsed.fingerprintType(), parsed.errorType(), explicitErrorType, "UnknownError");
         String fingerprintMessage = firstNonBlank(parsed.errorMessage(), explicitErrorMessage, "");
         String fingerprint = computeFingerprint(fingerprintType, parsed.fingerprintFrames(), fingerprintMessage);
 
@@ -207,6 +208,9 @@ public final class StackTraceParser {
                 appFrames.add(frame);
             }
         }
+        // Python tracebacks print outermost frames first and the failure site last.
+        Collections.reverse(appFrames);
+        Collections.reverse(allFrames);
         // Python tracebacks put the exception type and message on the last non-blank line.
         String exceptionLine = lastNonBlankLine(lines);
         String[] typeAndMsg = splitTypeAndMessage(exceptionLine);
@@ -300,7 +304,8 @@ public final class StackTraceParser {
             String normalized = LINE_COL_SUFFIX.matcher(normalizeDynamicTokens(line)).replaceAll("");
             frames.add(truncate(normalized, 200));
         }
-        return new ParsedComponents(typeAndMsg[0], typeAndMsg[1], List.copyOf(frames));
+        String normalizedFingerprintType = normalizeDynamicTokens(typeAndMsg[0]);
+        return new ParsedComponents(typeAndMsg[0], normalizedFingerprintType, typeAndMsg[1], List.copyOf(frames));
     }
 
     private static String computeFingerprint(String errorType, List<String> frames, String errorMessage) {
@@ -450,8 +455,12 @@ public final class StackTraceParser {
 
     private record ParsedComponents(
             String errorType,
+            String fingerprintType,
             String errorMessage,
             List<String> fingerprintFrames
     ) {
+        private ParsedComponents(String errorType, String errorMessage, List<String> fingerprintFrames) {
+            this(errorType, errorType, errorMessage, fingerprintFrames);
+        }
     }
 }

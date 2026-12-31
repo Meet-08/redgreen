@@ -12,6 +12,12 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -133,6 +139,41 @@ class OtlpStreamResolverServiceTest {
 
         service.evictByStream("rg_orders_api_1234");
         assertThat(service.cacheSize()).isZero();
+    }
+
+    @Test
+    void inFlightLookupCannotRepopulateCacheAfterEviction() throws Exception {
+        CountDownLatch dbReadStarted = new CountDownLatch(1);
+        CountDownLatch releaseDbRead = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+
+        ProjectJdbcRepository repo = mock(ProjectJdbcRepository.class);
+        when(repo.findActiveStreamByApiKeyHash(KEY_HASH)).thenAnswer(inv -> {
+            int attempt = calls.incrementAndGet();
+            if (attempt == 1) {
+                dbReadStarted.countDown();
+                releaseDbRead.await(5, TimeUnit.SECONDS);
+                return Optional.of("rg_orders_api_1234");
+            }
+            return Optional.empty();
+        });
+
+        OtlpStreamResolverService service = new OtlpStreamResolverService(
+                repo, properties(Duration.ofSeconds(45)), Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Future<String> inFlight = executor.submit(() -> service.resolveStream(PROXY_SECRET, RAW_KEY));
+            assertThat(dbReadStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            service.evictByStream("rg_orders_api_1234");
+            releaseDbRead.countDown();
+
+            assertThat(inFlight.get(5, TimeUnit.SECONDS)).isEqualTo("rg_orders_api_1234");
+            assertThat(service.cacheSize()).isZero();
+            assertThatThrownBy(() -> service.resolveStream(PROXY_SECRET, RAW_KEY))
+                    .isInstanceOf(AppException.Unauthorized.class);
+            verify(repo, times(2)).findActiveStreamByApiKeyHash(KEY_HASH);
+        }
     }
 
     @Test

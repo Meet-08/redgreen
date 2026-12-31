@@ -73,6 +73,23 @@ class RequestContextSanitizerTest {
     }
 
     @Test
+    void redactsSecretsInUrlQueryParametersFragmentsAndUserInfo() {
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("url", "/callback?access_token=opaque-value&page=2#id_token=frag-secret");
+        raw.put("upstream", "https://svc:superpass@api.example.com/hook?X-Amz-Signature=abc123&region=us-east-1");
+        raw.put("safe", "/orders?page=3&sort=desc");
+
+        Map<String, Object> sanitized = RequestContextSanitizer.sanitize(raw);
+
+        assertThat(sanitized.get("url"))
+                .isEqualTo("/callback?access_token=[REDACTED]&page=2#id_token=[REDACTED]");
+        assertThat(sanitized.get("upstream"))
+                .isEqualTo("https://[REDACTED]@api.example.com/hook?X-Amz-Signature=[REDACTED]&region=us-east-1");
+        assertThat(sanitized.get("safe"))
+                .isEqualTo("/orders?page=3&sort=desc");
+    }
+
+    @Test
     void handlesNullAndEmptyContextAsEmptyObject() {
         assertThat(RequestContextSanitizer.sanitize(null)).isEmpty();
         assertThat(RequestContextSanitizer.sanitize(Map.of())).isEmpty();

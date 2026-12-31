@@ -141,6 +141,48 @@ class StackTraceParserTest {
     }
 
     @Test
+    void pythonUsesInnermostFiveFramesSoSharedOuterCallsDoNotCollide() {
+        String traceA = """
+                Traceback (most recent call last):
+                  File "/app/web/middleware.py", line 1, in m1
+                  File "/app/web/middleware.py", line 2, in m2
+                  File "/app/web/middleware.py", line 3, in m3
+                  File "/app/web/middleware.py", line 4, in m4
+                  File "/app/web/middleware.py", line 5, in m5
+                  File "/app/billing/tax.py", line 10, in apply_tax
+                  File "/app/billing/rates.py", line 20, in lookup_rate
+                KeyError: 'CA'
+                """;
+        String traceB = """
+                Traceback (most recent call last):
+                  File "/app/web/middleware.py", line 1, in m1
+                  File "/app/web/middleware.py", line 2, in m2
+                  File "/app/web/middleware.py", line 3, in m3
+                  File "/app/web/middleware.py", line 4, in m4
+                  File "/app/web/middleware.py", line 5, in m5
+                  File "/app/shipping/carrier.py", line 11, in quote
+                  File "/app/shipping/zones.py", line 21, in lookup_zone
+                KeyError: 'EU'
+                """;
+
+        ParsedError first = StackTraceParser.parse(traceA, null, null);
+        ParsedError second = StackTraceParser.parse(traceB, null, null);
+
+        assertThat(first.fingerprint()).isNotEqualTo(second.fingerprint());
+        assertThat(first.normalizedFrames().getFirst()).isEqualTo("billing/rates.py:lookup_rate");
+        assertThat(second.normalizedFrames().getFirst()).isEqualTo("shipping/zones.py:lookup_zone");
+    }
+
+    @Test
+    void genericFallbackNormalizesChangingIdsInFirstLine() {
+        ParsedError first = StackTraceParser.parse("Failed order 123", null, null);
+        ParsedError second = StackTraceParser.parse("Failed order 456", null, null);
+
+        assertThat(first.fingerprint()).isEqualTo(second.fingerprint());
+        assertThat(first.errorType()).isEqualTo("Failed order 123");
+    }
+
+    @Test
     void messageOnlyFallbackNormalizesDynamicTokens() {
         ParsedError first = StackTraceParser.parse(
                 "PaymentError: Failed order 12345 for user 550e8400-e29b-41d4-a716-446655440000 at 2026-12-31T10:00:00Z",

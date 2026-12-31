@@ -1,6 +1,7 @@
 package com.meet.redgreen.features.incidents;
 
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentDetail;
+import com.meet.redgreen.features.incidents.IncidentDtos.IncidentPage;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentSummary;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentUpsertResult;
 import lombok.RequiredArgsConstructor;
@@ -28,7 +29,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class IncidentJdbcRepository {
 
-    private static final int MAX_LIST_LIMIT = 100;
+    public static final int DEFAULT_PAGE_SIZE = 100;
 
     private static final RowMapper<IncidentSummary> SUMMARY_MAPPER = (rs, rowNum) -> {
         OffsetDateTime lastOccurredAt = rs.getObject("last_occurred_at", OffsetDateTime.class);
@@ -146,11 +147,16 @@ public class IncidentJdbcRepository {
                             WHERE status NOT IN ('RESOLVED', 'DISMISSED')
                         DO UPDATE SET
                             occurrence_count = incidents.occurrence_count + 1,
-                            last_occurred_at = :occurredAt,
+                            last_occurred_at = GREATEST(incidents.last_occurred_at, EXCLUDED.last_occurred_at),
                             trace_id = COALESCE(incidents.trace_id, EXCLUDED.trace_id),
                             http_method = COALESCE(incidents.http_method, EXCLUDED.http_method),
                             endpoint = COALESCE(incidents.endpoint, EXCLUDED.endpoint),
-                            latest_commit_sha = COALESCE(incidents.latest_commit_sha, EXCLUDED.latest_commit_sha),
+                            latest_commit_sha = CASE
+                                WHEN EXCLUDED.latest_commit_sha IS NOT NULL
+                                     AND EXCLUDED.last_occurred_at >= incidents.last_occurred_at
+                                THEN EXCLUDED.latest_commit_sha
+                                ELSE COALESCE(incidents.latest_commit_sha, EXCLUDED.latest_commit_sha)
+                            END,
                             severity = CASE
                                 WHEN (CASE EXCLUDED.severity
                                         WHEN 'CRITICAL' THEN 4
@@ -191,12 +197,18 @@ public class IncidentJdbcRepository {
                 .single();
     }
 
-    public List<IncidentSummary> findByOwner(
+    public IncidentPage findByOwner(
             UUID userId,
             UUID projectIdFilter,
             String statusFilter,
-            String environmentFilter
+            String environmentFilter,
+            int page,
+            int pageSize
     ) {
+        int safePage = Math.max(1, page);
+        int safePageSize = Math.max(1, Math.min(pageSize, DEFAULT_PAGE_SIZE));
+        long offset = (long) (safePage - 1) * safePageSize;
+
         StringBuilder sql = new StringBuilder("""
                 SELECT
                     i.id,
@@ -233,13 +245,18 @@ public class IncidentJdbcRepository {
             sql.append(" AND i.environment = :environment");
             params.put("environment", environmentFilter);
         }
-        sql.append(" ORDER BY i.last_occurred_at DESC LIMIT :limit");
-        params.put("limit", MAX_LIST_LIMIT);
+        sql.append(" ORDER BY i.last_occurred_at DESC, i.id DESC LIMIT :limit OFFSET :offset");
+        params.put("limit", safePageSize + 1);
+        params.put("offset", offset);
 
-        return jdbcClient.sql(sql.toString())
+        List<IncidentSummary> fetched = jdbcClient.sql(sql.toString())
                 .params(params)
                 .query(SUMMARY_MAPPER)
                 .list();
+
+        boolean hasNext = fetched.size() > safePageSize;
+        List<IncidentSummary> items = hasNext ? List.copyOf(fetched.subList(0, safePageSize)) : fetched;
+        return new IncidentPage(items, safePage, safePageSize, safePage > 1, hasNext);
     }
 
     public Optional<IncidentDetail> findDetailByIdAndOwner(UUID incidentId, UUID userId) {

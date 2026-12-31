@@ -13,6 +13,11 @@
 @param String selectedProject = ""
 @param String selectedStatus = ""
 @param String selectedEnvironment = ""
+@param int page = 1
+@param boolean hasPrevious = false
+@param boolean hasNext = false
+@param String prevPageUrl = ""
+@param String nextPageUrl = ""
 @param String activeNav = "incidents"
 @param List<ThemeOption> themes
 @param String defaultTheme = "snow"
@@ -97,7 +102,7 @@
           <div tabindex="0" role="region" aria-labelledby="incidents-table-caption" class="table-wrapper">
             <table class="data-table incidents-table">
               <caption id="incidents-table-caption">
-                Showing ${incidents.size()} incident${incidents.size() == 1 ? "" : "s"} (newest activity first)
+                Showing ${incidents.size()} incident${incidents.size() == 1 ? "" : "s"} on page ${page} (newest activity first)${hasNext ? " — more available" : ""}
               </caption>
               <thead>
                 <tr>
@@ -164,6 +169,22 @@
               </tbody>
             </table>
           </div>
+
+          @if(hasPrevious || hasNext)
+            <nav class="pagination-bar" aria-label="Incidents pagination">
+              @if(hasPrevious)
+                <a href="${prevPageUrl}" class="btn btn-secondary btn-sm" rel="prev">&larr; Previous</a>
+              @else
+                <span class="btn btn-secondary btn-sm is-disabled" aria-disabled="true">&larr; Previous</span>
+              @endif
+              <span class="pagination-status muted">Page ${page}${hasNext ? " (more results available)" : ""}</span>
+              @if(hasNext)
+                <a href="${nextPageUrl}" class="btn btn-secondary btn-sm" rel="next">Next &rarr;</a>
+              @else
+                <span class="btn btn-secondary btn-sm is-disabled" aria-disabled="true">Next &rarr;</span>
+              @endif
+            </nav>
+          @endif
         @endif
       </div>
     </main>

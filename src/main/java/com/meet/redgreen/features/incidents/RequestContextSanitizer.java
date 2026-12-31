@@ -10,6 +10,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -33,6 +35,14 @@ public final class RequestContextSanitizer {
             Pattern.compile("(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{8,}");
     private static final Pattern INLINE_KNOWN_TOKEN =
             Pattern.compile("\\b(rg_live_[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{16,}|o2oi_[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\\b");
+    private static final Pattern INLINE_URL_USERINFO =
+            Pattern.compile("(://)[^/\\s@]+@");
+    private static final Pattern INLINE_URL_PARAM =
+            Pattern.compile("([?&#])([^=&?#\\s]+)=([^&#\\s]*)");
+    private static final Set<String> SENSITIVE_QUERY_PARAMS = Set.of(
+            "auth", "key", "sig", "signature",
+            "xamzsignature", "xamzcredential", "xamzsecuritytoken"
+    );
 
     private static final List<String> SENSITIVE_KEY_MARKERS = List.of(
             "authorization",
@@ -141,9 +151,42 @@ public final class RequestContextSanitizer {
     private static String scrubString(String raw) {
         String scrubbed = INLINE_AUTH_SCHEME.matcher(raw).replaceAll("$1 [REDACTED]");
         scrubbed = INLINE_KNOWN_TOKEN.matcher(scrubbed).replaceAll("[REDACTED]");
+        scrubbed = INLINE_URL_USERINFO.matcher(scrubbed).replaceAll("$1[REDACTED]@");
+        scrubbed = scrubUrlParams(scrubbed);
         if (scrubbed.length() > MAX_STRING_LENGTH) {
             return scrubbed.substring(0, MAX_STRING_LENGTH);
         }
         return scrubbed;
+    }
+
+    private static String scrubUrlParams(String input) {
+        if (input.indexOf('=') < 0) {
+            return input;
+        }
+        Matcher matcher = INLINE_URL_PARAM.matcher(input);
+        StringBuilder out = null;
+        while (matcher.find()) {
+            String paramName = matcher.group(2);
+            if (!isSensitiveQueryParam(paramName)) {
+                continue;
+            }
+            if (out == null) {
+                out = new StringBuilder(input.length());
+            }
+            matcher.appendReplacement(out, Matcher.quoteReplacement(matcher.group(1) + paramName + "=[REDACTED]"));
+        }
+        if (out == null) {
+            return input;
+        }
+        matcher.appendTail(out);
+        return out.toString();
+    }
+
+    private static boolean isSensitiveQueryParam(String key) {
+        if (isSensitiveKey(key)) {
+            return true;
+        }
+        String normalized = KEY_SEPARATOR_NOISE.matcher(key.toLowerCase(Locale.ROOT)).replaceAll("");
+        return SENSITIVE_QUERY_PARAMS.contains(normalized);
     }
 }

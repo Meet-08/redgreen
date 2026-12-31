@@ -248,6 +248,11 @@ class UiTemplateTest {
                 Map.entry("selectedProject", projectId.toString()),
                 Map.entry("selectedStatus", "DETECTED"),
                 Map.entry("selectedEnvironment", "staging"),
+                Map.entry("page", 2),
+                Map.entry("hasPrevious", true),
+                Map.entry("hasNext", true),
+                Map.entry("prevPageUrl", "/incidents?project=" + projectId + "&status=DETECTED&environment=staging"),
+                Map.entry("nextPageUrl", "/incidents?project=" + projectId + "&status=DETECTED&environment=staging&page=3"),
                 Map.entry("activeNav", "incidents"),
                 Map.entry("themes", UiThemes.ALL),
                 Map.entry("defaultTheme", UiThemes.DEFAULT_THEME_ID),
@@ -262,6 +267,10 @@ class UiTemplateTest {
                 .contains("CRITICAL")
                 .contains("14")
                 .contains("staging")
+                .contains("Page 2 (more results available)")
+                .contains("rel=\"prev\"")
+                .contains("rel=\"next\"")
+                .contains("&amp;page=3")
                 .doesNotContain("<script>x</script>")
                 .contains("&lt;script&gt;x&lt;/script&gt;Panic");
     }

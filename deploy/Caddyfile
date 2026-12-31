@@ -20,31 +20,33 @@
 	}
 
 	handle @otlp {
-		request_body {
-			max_size 10MB
-		}
+		route {
+			request_body {
+				max_size 10MB
+			}
 
-		# Strip client-supplied auth/routing headers before resolving
-		request_header -Authorization
-		request_header -stream-name
-		request_header -organization
-		request_header -X-OpenObserve-Stream
+			# Strip client-supplied auth/routing headers before resolving
+			request_header -Authorization
+			request_header -stream-name
+			request_header -organization
+			request_header -X-OpenObserve-Stream
 
-		forward_auth backend:8080 {
-			uri /internal/otlp/resolve
-			header_up X-Internal-Proxy-Secret {$OTLP_PROXY_SHARED_SECRET}
-			header_up X-RedGreen-Key {header.X-RedGreen-Key}
-			copy_headers X-OpenObserve-Stream>stream-name
-		}
+			forward_auth backend:8080 {
+				uri /internal/otlp/resolve
+				header_up X-Internal-Proxy-Secret {$OTLP_PROXY_SHARED_SECRET}
+				header_up X-RedGreen-Key {header.X-RedGreen-Key}
+				copy_headers X-OpenObserve-Stream>stream-name
+			}
 
-		rewrite * /api/{$OPENOBSERVE_ORG}{uri}
+			rewrite * /api/{$OPENOBSERVE_ORG}{uri}
 
-		reverse_proxy openobserve:5080 {
-			header_up Authorization "Basic {$OPENOBSERVE_INGEST_AUTH_BASIC}"
-			header_up -organization
-			header_up -X-RedGreen-Key
-			header_up -X-Internal-Proxy-Secret
-			header_up -X-OpenObserve-Stream
+			reverse_proxy openobserve:5080 {
+				header_up Authorization "Basic {$OPENOBSERVE_INGEST_AUTH_BASIC}"
+				header_up -organization
+				header_up -X-RedGreen-Key
+				header_up -X-Internal-Proxy-Secret
+				header_up -X-OpenObserve-Stream
+			}
 		}
 	}
 

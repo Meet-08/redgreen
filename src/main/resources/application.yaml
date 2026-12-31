@@ -40,8 +40,8 @@ app:
   openobserve:
     base-url: ${OPENOBSERVE_BASE_URL:http://localhost:5080}
     org: ${OPENOBSERVE_ORG:default}
-    search-user: ${OPENOBSERVE_SEARCH_USER:${OPENOBSERVE_ADMIN_EMAIL}}
-    search-password: ${OPENOBSERVE_SEARCH_PASSWORD:${OPENOBSERVE_ADMIN_PASSWORD}}
+    search-user: ${OPENOBSERVE_SEARCH_USER}
+    search-password: ${OPENOBSERVE_SEARCH_PASSWORD}
     proxy-shared-secret: ${OTLP_PROXY_SHARED_SECRET}
     resolve-cache-ttl: ${OPENOBSERVE_RESOLVE_CACHE_TTL:45s}
 

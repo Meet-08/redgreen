@@ -30,6 +30,8 @@ public class OtlpStreamResolverService {
     private final OpenObserveProperties properties;
     private final Clock clock;
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
+    private final Object cacheLock = new Object();
+    private volatile long revocationEpoch = 0L;
 
     public OtlpStreamResolverService(
             ProjectJdbcRepository projectJdbcRepository,
@@ -61,6 +63,7 @@ public class OtlpStreamResolverService {
             cache.remove(apiKeyHash, cached);
         }
 
+        long observedEpoch = revocationEpoch;
         String stream = projectJdbcRepository.findActiveStreamByApiKeyHash(apiKeyHash)
                 .orElseThrow(AppException.Unauthorized::new);
         if (!STREAM_PATTERN.matcher(stream).matches()) {
@@ -68,33 +71,42 @@ public class OtlpStreamResolverService {
             throw new AppException.Internal("Invalid project OpenObserve stream configuration");
         }
 
-        cacheHit(apiKeyHash, stream, now);
+        cacheHit(apiKeyHash, stream, now, observedEpoch);
         return stream;
     }
 
     /**
      * Immediately drops cached key mappings pointing to the given stream when a key
-     * is rotated or a project is deactivated/deleted.
+     * is rotated or a project is deactivated/deleted, and bumps the revocation epoch
+     * so concurrent in-flight DB lookups cannot repopulate stale entries.
      */
     public void evictByStream(String openobserveStream) {
         if (openobserveStream == null || openobserveStream.isBlank()) {
             return;
         }
-        cache.values().removeIf(entry -> openobserveStream.equals(entry.stream()));
+        synchronized (cacheLock) {
+            revocationEpoch++;
+            cache.values().removeIf(entry -> openobserveStream.equals(entry.stream()));
+        }
     }
 
     int cacheSize() {
         return cache.size();
     }
 
-    private void cacheHit(String apiKeyHash, String stream, Instant now) {
-        if (cache.size() >= MAX_CACHE_ENTRIES) {
-            cache.values().removeIf(entry -> !now.isBefore(entry.expiresAt()));
+    private void cacheHit(String apiKeyHash, String stream, Instant now, long observedEpoch) {
+        synchronized (cacheLock) {
+            if (revocationEpoch != observedEpoch) {
+                return;
+            }
+            if (cache.size() >= MAX_CACHE_ENTRIES) {
+                cache.values().removeIf(entry -> !now.isBefore(entry.expiresAt()));
+            }
+            if (cache.size() >= MAX_CACHE_ENTRIES && !cache.containsKey(apiKeyHash)) {
+                return;
+            }
+            cache.put(apiKeyHash, new CacheEntry(stream, now.plus(properties.resolveCacheTtl())));
         }
-        if (cache.size() >= MAX_CACHE_ENTRIES && !cache.containsKey(apiKeyHash)) {
-            return;
-        }
-        cache.put(apiKeyHash, new CacheEntry(stream, now.plus(properties.resolveCacheTtl())));
     }
 
     private record CacheEntry(String stream, Instant expiresAt) {
