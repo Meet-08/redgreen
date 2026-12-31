@@ -303,6 +303,42 @@ class UiTemplateTest {
     }
 
     @Test
+    void emptyIncidentsPageBeyondLastResultStillRendersPreviousLink() {
+        UUID userId = UUID.randomUUID();
+        SessionPrincipal user = new SessionPrincipal(
+                userId, 101L, "alice", "Alice", "alice@acme.com", null, NOW,
+                UUID.randomUUID(), NOW, NOW.plus(Duration.ofDays(30)), AuthMethod.COOKIE
+        );
+
+        StringOutput output = new StringOutput();
+        engine.render("pages/incidents.jte", Map.ofEntries(
+                Map.entry("user", user),
+                Map.entry("incidents", List.of()),
+                Map.entry("projects", List.of()),
+                Map.entry("statuses", List.of("DETECTED")),
+                Map.entry("environments", List.of()),
+                Map.entry("selectedProject", ""),
+                Map.entry("selectedStatus", "DETECTED"),
+                Map.entry("selectedEnvironment", ""),
+                Map.entry("page", 3),
+                Map.entry("hasPrevious", true),
+                Map.entry("hasNext", false),
+                Map.entry("prevPageUrl", "/incidents?status=DETECTED&page=2"),
+                Map.entry("nextPageUrl", ""),
+                Map.entry("activeNav", "incidents"),
+                Map.entry("themes", UiThemes.ALL),
+                Map.entry("defaultTheme", UiThemes.DEFAULT_THEME_ID),
+                Map.entry("allowedThemesCsv", UiThemes.ALLOWED_IDS_CSV)
+        ), output);
+
+        assertThat(output.toString())
+                .contains("No incidents found")
+                .contains("rel=\"prev\"")
+                .contains("href=\"/incidents?status=DETECTED&amp;page=2\"")
+                .contains("Page 3");
+    }
+
+    @Test
     void incidentDetailRendersStackTraceContextAndEscapesHtml() {
         UUID userId = UUID.randomUUID();
         UUID incidentId = UUID.randomUUID();

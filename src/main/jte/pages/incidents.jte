@@ -169,22 +169,22 @@
               </tbody>
             </table>
           </div>
+        @endif
 
-          @if(hasPrevious || hasNext)
-            <nav class="pagination-bar" aria-label="Incidents pagination">
-              @if(hasPrevious)
-                <a href="${prevPageUrl}" class="btn btn-secondary btn-sm" rel="prev">&larr; Previous</a>
-              @else
-                <span class="btn btn-secondary btn-sm is-disabled" aria-disabled="true">&larr; Previous</span>
-              @endif
-              <span class="pagination-status muted">Page ${page}${hasNext ? " (more results available)" : ""}</span>
-              @if(hasNext)
-                <a href="${nextPageUrl}" class="btn btn-secondary btn-sm" rel="next">Next &rarr;</a>
-              @else
-                <span class="btn btn-secondary btn-sm is-disabled" aria-disabled="true">Next &rarr;</span>
-              @endif
-            </nav>
-          @endif
+        @if(hasPrevious || hasNext)
+          <nav class="pagination-bar" aria-label="Incidents pagination">
+            @if(hasPrevious)
+              <a href="${prevPageUrl}" class="btn btn-secondary btn-sm" rel="prev">&larr; Previous</a>
+            @else
+              <span class="btn btn-secondary btn-sm is-disabled" aria-disabled="true">&larr; Previous</span>
+            @endif
+            <span class="pagination-status muted">Page ${page}${hasNext ? " (more results available)" : ""}</span>
+            @if(hasNext)
+              <a href="${nextPageUrl}" class="btn btn-secondary btn-sm" rel="next">Next &rarr;</a>
+            @else
+              <span class="btn btn-secondary btn-sm is-disabled" aria-disabled="true">Next &rarr;</span>
+            @endif
+          </nav>
         @endif
       </div>
     </main>
