@@ -85,10 +85,27 @@ class TriageTest {
     }
 
     @Test
+    void redactsCredentialFieldsRegardlessOfSuffixOrAssignmentStyle() {
+        assertEquals("[REDACTED]", TriageWorker.clean("secret_key: hunter2"));
+        for (String key : List.of("secret_key", "SECRET-KEY", "secret.key", "secretKey", "secret key", "secret access key",
+                "aws_secret_access_key", "clientSecretV2", "token_backup_2", "apiKeyProduction",
+                "db.password.current", "private_key_pem", "session.id.raw", "pwd_custom", "credentials")) {
+            for (String assignment : List.of(key + ":hunter2", key + " \t: 'hunter2 with spaces'",
+                    key + "=hunter2", "{\"" + key + "\":\"hunter2\"}", "'" + key + "': hunter2",
+                    "{\\\"" + key + "\\\":\\\"hunter2\\\"}")) {
+                assertFalse(TriageWorker.clean("status=failed " + assignment).contains("hunter2"), key);
+            }
+        }
+    }
+
+    @Test
     void preservesExceptionNamesAndStackLocationsWhileScrubbingAssignments() {
         for (String line : List.of(
                 "TokenExpiredException: token has expired",
                 "Caused by: com.example.BadCredentialsException: login failed",
+                "com.example.InvalidTokenError: authentication failed",
+                "src/auth/secret_key.py:123",
+                "TokenValidator.kt:42:9",
                 "TokenValidator.java:42",
                 "at com.example.TokenValidator.validate(TokenValidator.java:42)")) {
             assertEquals(line, TriageWorker.clean(line));
@@ -97,6 +114,10 @@ class TriageTest {
                 TriageWorker.clean("TokenExpiredException: token: example"));
         assertEquals("TokenValidator.java:42 [REDACTED]",
                 TriageWorker.clean("TokenValidator.java:42 pwd=example"));
+        assertFalse(TriageWorker.clean("TokenExpiredException: secret_key: hunter2").contains("hunter2"));
+        assertFalse(TriageWorker.clean("secret_key:123456").contains("123456"));
+        assertFalse(TriageWorker.clean("secret_key.java: hunter2").contains("hunter2"));
+        assertFalse(TriageWorker.clean("{\"TokenExpiredException\":\"hunter2\"}").contains("hunter2"));
         assertFalse(TriageWorker.clean("tokenValue=example").contains("example"));
         assertFalse(TriageWorker.clean("token_value: example").contains("example"));
         assertFalse(TriageWorker.clean("access_token: example").contains("example"));
@@ -115,6 +136,7 @@ class TriageTest {
             assertFalse(TriageWorker.clean(line).contains("hunter2"), key);
         }
         assertEquals(1000, TriageWorker.clean("x".repeat(1500)).length());
+        assertEquals("[REDACTED]", TriageWorker.clean("token".repeat(10_000) + "_custom: hunter2"));
     }
 
     @Test
@@ -157,7 +179,8 @@ class TriageTest {
         var logs = mock(OpenObserveClient.class);
         when(logs.searchByTraceId("demo", trace, job.occurred().minusSeconds(120),
                 job.occurred().plusSeconds(5), 40)).thenReturn(List.of(
-                        Map.of("body", "{\"pwd\":\"jsonValue\"}"), Map.of("body", "first pwd=plainValue")));
+                        Map.of("body", "{\"pwd\":\"jsonValue\"}"), Map.of("message", "secret_key: hunter2"),
+                        Map.of("body", "first pwd=plainValue")));
         var builder = mock(ChatClient.Builder.class, RETURNS_DEEP_STUBS);
         when(builder.build().prompt().system(anyString()).user(anyString()).call().entity(TriageWorker.Analysis.class))
                 .thenReturn(new TriageWorker.Analysis("summary <b>test</b>", "cause", "File.java", 42));
@@ -170,7 +193,7 @@ class TriageTest {
         doReturn(sent).when(sender).createMimeMessage();
         var templates = TemplateEngine.createPrecompiled(ContentType.Html);
         new TriageWorker(jobs, logs, builder, sender, tx, app, templates, "test@example.test", "localhost").process(job);
-        String expectedLogs = "first [REDACTED]\n{\"[REDACTED]";
+        String expectedLogs = "first [REDACTED]\n[REDACTED]\n{\"[REDACTED]";
         verify(builder.build().prompt().system(anyString())).user(endsWith("Logs:\n" + expectedLogs));
         assertEquals(expectedLogs, db.sql("SELECT recent_logs FROM incidents WHERE logs_fetched_at IS NOT NULL")
                 .query(String.class).single());
