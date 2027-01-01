@@ -141,7 +141,7 @@ class TriageTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "RG_TRIAGE_CHECK", matches = "true")
-    void delayedTriageAndApproval() throws Exception {
+    void delayedTriageAndApproval(@org.junit.jupiter.api.io.TempDir java.nio.file.Path grants) throws Exception {
         String schema = "check_" + CryptoUtils.randomHex(8);
         var ds = new DriverManagerDataSource("jdbc:postgresql://127.0.0.1:55439/postgres?currentSchema=" + schema,
                 "postgres", "localcheck");
@@ -204,7 +204,10 @@ class TriageTest {
                 .matcher(html).results().map(match -> CryptoUtils.sha256Hex(match.group(1))).toList();
         assertEquals(2, links.size());
         var approvals = new ApprovalJdbcRepository(db);
+        var publisher = new RunApprovalPublisher(db, grants);
         assertEquals("APPROVE", approvals.preview(links.getFirst(), null).action());
+        publisher.publish();
+        assertEquals(0, grants.toFile().list().length);
         assertEquals("DISMISS", approvals.preview(links.getLast(), null).action());
         db.sql("UPDATE github_installations SET account_type = 'ORGANIZATION'").update();
         UUID actor = db.sql("INSERT INTO users(github_user_id, github_login) VALUES (1, 'owner') RETURNING id")
@@ -221,10 +224,19 @@ class TriageTest {
         });
         tx.executeWithoutResult(s -> {
             approvals.consume(links.getLast(), actor);
+            publisher.publish();
+            assertEquals(0, grants.toFile().list().length);
             assertEquals("DISMISSED", db.sql("SELECT status FROM incidents").query(String.class).single());
             s.setRollbackOnly();
         });
         tx.executeWithoutResult(s -> approvals.consume(links.getFirst(), actor));
+        publisher.publish();
+        publisher.publish();
+        UUID run = db.sql("SELECT id FROM approval_tokens WHERE action = 'APPROVE'").query(UUID.class).single();
+        assertEquals(1, grants.toFile().list().length);
+        var grant = java.nio.file.Files.readAllLines(grants.resolve(run.toString()));
+        assertEquals(List.of(run.toString(), job.id().toString(), project.toString()), grant.subList(0, 3));
+        assertEquals(4, grant.size());
         assertThrows(AppException.NotFound.class, () -> approvals.consume(links.getFirst(), actor));
         assertThrows(AppException.NotFound.class, () -> approvals.consume(links.getLast(), actor));
         assertThrows(AppException.NotFound.class, () -> approvals.preview(links.getFirst(), null));

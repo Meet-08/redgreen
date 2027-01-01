@@ -1,0 +1,11 @@
+[Unit]
+Description=Block host network access from RedGreen worker account
+Before=user@WORKER_UID.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f /etc/redgreen-worker/worker.nft
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+[Unit]
+Description=Dedicated RedGreen rootless Docker
+
+[Service]
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=TMPDIR=/var/lib/redgreen-worker/tmp
+ExecStart=/usr/bin/dockerd-rootless.sh --config-file=/opt/redgreen-worker/daemon.json
+Type=notify
+NotifyAccess=all
+Delegate=yes
+Restart=on-failure
+RestartSec=5
+TasksMax=infinity
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=default.target

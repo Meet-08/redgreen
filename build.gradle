@@ -6,6 +6,9 @@ plugins {
 }
 
 group = 'com.meet'
+springBoot {
+    mainClass = 'com.meet.redgreen.RedgreenApplication'
+}
 version = '0.0.1-SNAPSHOT'
 description = 'redgreen'
 
@@ -25,6 +28,7 @@ ext {
 }
 
 dependencies {
+    implementation 'org.yaml:snakeyaml'
     implementation 'org.springframework.boot:spring-boot-starter-data-jdbc'
     implementation 'org.springframework.boot:spring-boot-starter-flyway'
     implementation 'org.springframework.boot:spring-boot-starter-mail'
@@ -59,4 +63,26 @@ jte {
 
 tasks.named('test') {
     useJUnitPlatform()
+}
+
+def workerJar = tasks.register('workerJar', Jar) {
+    archiveFileName = 'worker.jar'
+    destinationDirectory = layout.buildDirectory.dir('worker-jar')
+    from(sourceSets.main.output.classesDirs) {
+        include 'com/meet/redgreen/features/sandbox/**'
+        include 'com/meet/redgreen/error/AppException*.class'
+    }
+    dependsOn classes
+}
+
+tasks.register('workerDist', Tar) {
+    archiveFileName = 'redgreen-worker.tar.gz'
+    compression = Compression.GZIP
+    from('deploy/worker')
+    into('lib') {
+        from workerJar
+        from configurations.runtimeClasspath.filter {
+            it.name ==~ /(snakeyaml|slf4j-api|logback-core|logback-classic|spring-web|spring-core|commons-logging)-[0-9].*\.jar/
+        }
+    }
 }

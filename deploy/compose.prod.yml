@@ -1,7 +1,7 @@
 # Production EC2 Docker Compose stack.
 # PostgreSQL runs externally (e.g. RDS / managed Postgres).
 # Only Caddy publishes ports (80/443); backend and OpenObserve stay on the private network.
-# Fix sandbox containers (when enabled) MUST run with --network none and MUST NOT join `internal`.
+# deploy/worker runs separately under rootless Docker. Never share its socket or networks here.
 
 services:
   caddy:
