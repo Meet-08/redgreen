@@ -19,8 +19,11 @@ worker_docker load < reviewed-images.tar
 worker_docker image inspect "$pinned_image" --format '{{json .RepoDigests}}'
 sudo nft list table inet redgreen_worker
 sudo systemctl show "user-$uid.slice" -p CPUQuotaPerSecUSec -p MemoryMax -p TasksMax
-sudo -u rgworker -H bash /opt/redgreen-worker/worker.sh probe
+sudo systemctl start redgreen-worker@probe.service
+sudo systemctl show redgreen-worker@probe.service -p ExecMainStatus -p ExecStopPost
 ```
+
+Check for `ExecMainStatus=0` and a zero exit status in `ExecStopPost`. This exercises both the probe and cleanup under the same filesystem restrictions as a job. The unit exposes only the worker's rootless Docker socket under `/run/user`.
 
 The probe needs the built-in Java 25 image. Verify the worker cannot reach the backend, instance metadata, external PostgreSQL or the internet before allowing real jobs. Never expose the daemon over TCP. Keep backend secrets and deployment files inaccessible to rgworker. The UID firewall applies to host sockets. Each phase also has its own internal bridge with no published ports. The shared host still has a common kernel and disk failure domain. Use a separate worker host for untrusted tenants.
 

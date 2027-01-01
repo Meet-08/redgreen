@@ -20,7 +20,9 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
-ProtectHome=yes
+# Keep user runtime directories hidden except for rgworker's Docker socket.
+ProtectHome=tmpfs
+BindReadOnlyPaths=/run/user/WORKER_UID/docker.sock
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
