@@ -85,6 +85,25 @@ class TriageTest {
     }
 
     @Test
+    void preservesExceptionNamesAndStackLocationsWhileScrubbingAssignments() {
+        for (String line : List.of(
+                "TokenExpiredException: token has expired",
+                "Caused by: com.example.BadCredentialsException: login failed",
+                "TokenValidator.java:42",
+                "at com.example.TokenValidator.validate(TokenValidator.java:42)")) {
+            assertEquals(line, TriageWorker.clean(line));
+        }
+        assertEquals("TokenExpiredException: [REDACTED]",
+                TriageWorker.clean("TokenExpiredException: token: example"));
+        assertEquals("TokenValidator.java:42 [REDACTED]",
+                TriageWorker.clean("TokenValidator.java:42 pwd=example"));
+        assertFalse(TriageWorker.clean("tokenValue=example").contains("example"));
+        assertFalse(TriageWorker.clean("token_value: example").contains("example"));
+        assertFalse(TriageWorker.clean("access_token: example").contains("example"));
+        assertFalse(TriageWorker.clean("{\"tokenValue\":\"example\"}").contains("example"));
+    }
+
+    @Test
     void removesCredentialsAndBoundsLogLines() {
         assertEquals("failed [REDACTED]", TriageWorker.clean("failed password=hunter2"));
         assertFalse(TriageWorker.clean("Bearer 123456789").contains("123456789"));

@@ -72,7 +72,10 @@ public final class RequestContextSanitizer {
     private static final Pattern LOG_FIELD = Pattern.compile(
             "(?i)(?:" + SENSITIVE_KEY_MARKERS.stream()
                     .map(marker -> String.join("[-_.\\s]*+", marker.split("")))
-                    .collect(Collectors.joining("|")) + ")[\\w.-]*+[\"']?\\s*+[:=]");
+                    .collect(Collectors.joining("|")) + ")"
+                    // A bare colon also follows exception names and source files in stack traces.
+                    + "(?:[\\w.-]*+(?:[\"']\\s*+[:=]|\\s*+=)"
+                    + "|(?:[-_.]?(?:value|hash|confirmation|confirm))?\\s*+:)");
 
     public static String sanitizeLogLine(String text) {
         String line = text.replaceAll("\\p{Cntrl}", " ");
