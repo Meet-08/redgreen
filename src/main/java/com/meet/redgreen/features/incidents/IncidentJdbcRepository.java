@@ -2,6 +2,7 @@ package com.meet.redgreen.features.incidents;
 
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentDetail;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentPage;
+import com.meet.redgreen.features.incidents.IncidentDtos.IncidentProject;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentSummary;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentUpsertResult;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,20 @@ import java.util.UUID;
 public class IncidentJdbcRepository {
 
     public static final int DEFAULT_PAGE_SIZE = 100;
+
+    private static final String PROJECT_ACCESS = """
+            JOIN github_installations g ON g.id = p.github_installation_id
+            WHERE p.created_by_user_id = :userId
+              AND (g.account_type = 'USER' OR EXISTS (
+                  SELECT 1 FROM user_github_installations u
+                  WHERE u.user_id = :userId AND u.installation_id = g.id
+              ))
+            """;
+
+    private static final String VISIBLE_INCIDENTS = """
+            FROM incidents i
+            JOIN projects p ON p.id = i.project_id
+            """ + PROJECT_ACCESS;
 
     private static final RowMapper<IncidentSummary> SUMMARY_MAPPER = (rs, rowNum) -> {
         OffsetDateTime lastOccurredAt = rs.getObject("last_occurred_at", OffsetDateTime.class);
@@ -82,11 +97,43 @@ public class IncidentJdbcRepository {
                 toInstant(rs.getObject("notified_at", OffsetDateTime.class)),
                 toInstant(rs.getObject("resolved_at", OffsetDateTime.class)),
                 toInstant(rs.getObject("created_at", OffsetDateTime.class)),
-                toInstant(rs.getObject("updated_at", OffsetDateTime.class))
+                toInstant(rs.getObject("updated_at", OffsetDateTime.class)),
+                rs.getString("recent_logs"),
+                toInstant(rs.getObject("logs_fetched_at", OffsetDateTime.class)),
+                rs.getInt("triage_attempts"),
+                rs.getBoolean("project_available"),
+                toInstant(rs.getObject("approval_expires_at", OffsetDateTime.class))
         );
     };
 
     private final JdbcClient jdbcClient;
+
+    // Lock the parent before checking runs so a concurrent FK insert cannot slip past the check.
+    boolean lockForDeletion(UUID id, UUID userId) {
+        return jdbcClient.sql("""
+                SELECT i.id FROM incidents i
+                JOIN projects p ON p.id = i.project_id
+                JOIN github_installations g ON g.id = p.github_installation_id
+                WHERE i.id = :id AND p.created_by_user_id = :userId
+                  AND (g.account_type = 'USER' OR EXISTS (
+                      SELECT 1 FROM user_github_installations u
+                      WHERE u.user_id = :userId AND u.installation_id = g.id FOR SHARE
+                  ))
+                FOR UPDATE OF i FOR SHARE OF p, g
+                """).param("id", id).param("userId", userId).query(UUID.class).optional().isPresent();
+    }
+
+    int deleteWithoutActiveRun(UUID id, UUID userId) {
+        return jdbcClient.sql("""
+                DELETE FROM incidents i USING projects p
+                WHERE i.id = :id AND i.project_id = p.id AND p.created_by_user_id = :userId
+                  AND i.status <> 'FIXING'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM fix_runs r WHERE r.incident_id = i.id
+                      AND r.status IN ('QUEUED', 'RUNNING', 'RED_VERIFIED', 'GREEN_VERIFIED')
+                  )
+                """).param("id", id).param("userId", userId).update();
+    }
 
     public IncidentUpsertResult upsertOpenIncident(
             UUID projectId,
@@ -124,7 +171,9 @@ public class IncidentJdbcRepository {
                             latest_commit_sha,
                             request_context,
                             occurrence_count,
-                            last_occurred_at
+                            last_occurred_at,
+                            first_occurred_at,
+                            triage_due_at
                         )
                         VALUES (
                             :projectId,
@@ -141,7 +190,9 @@ public class IncidentJdbcRepository {
                             :latestCommitSha,
                             CAST(:requestContext AS jsonb),
                             1,
-                            :occurredAt
+                            :occurredAt,
+                            :occurredAt,
+                            :occurredAt + interval '7 seconds'
                         )
                         ON CONFLICT (project_id, environment, fingerprint)
                             WHERE status NOT IN ('RESOLVED', 'DISMISSED')
@@ -227,10 +278,7 @@ public class IncidentJdbcRepository {
                     i.occurrence_count,
                     i.last_occurred_at,
                     i.created_at
-                FROM incidents i
-                JOIN projects p ON p.id = i.project_id
-                WHERE p.created_by_user_id = :userId
-                """);
+                """ + VISIBLE_INCIDENTS);
         Map<String, Object> params = new HashMap<>();
         params.put("userId", userId);
         if (projectIdFilter != null) {
@@ -287,12 +335,13 @@ public class IncidentJdbcRepository {
                             i.notified_at,
                             i.resolved_at,
                             i.created_at,
-                            i.updated_at
-                        FROM incidents i
-                        JOIN projects p ON p.id = i.project_id
-                        WHERE i.id = :incidentId
-                          AND p.created_by_user_id = :userId
-                        """)
+                            i.updated_at,
+                            i.recent_logs, i.logs_fetched_at, i.triage_attempts,
+                            (p.is_active AND g.status = 'ACTIVE') AS project_available,
+                            (SELECT max(a.expires_at) FROM approval_tokens a
+                             WHERE a.incident_id = i.id AND a.used_at IS NULL
+                               AND a.sent_to_email = p.alert_email) AS approval_expires_at
+                        """ + VISIBLE_INCIDENTS + " AND i.id = :incidentId")
                 .param("incidentId", incidentId)
                 .param("userId", userId)
                 .query(DETAIL_MAPPER)
@@ -303,9 +352,7 @@ public class IncidentJdbcRepository {
         Map<UUID, Long> counts = new HashMap<>();
         jdbcClient.sql("""
                         SELECT i.project_id, COUNT(*) AS open_count
-                        FROM incidents i
-                        JOIN projects p ON p.id = i.project_id
-                        WHERE p.created_by_user_id = :userId
+                        """ + VISIBLE_INCIDENTS + """
                           AND i.status NOT IN ('RESOLVED', 'DISMISSED')
                         GROUP BY i.project_id
                         """)
@@ -318,12 +365,17 @@ public class IncidentJdbcRepository {
         return counts;
     }
 
+    public List<IncidentProject> findProjectsForOwner(UUID userId) {
+        return jdbcClient.sql("SELECT p.id, p.name FROM projects p " + PROJECT_ACCESS + " ORDER BY p.created_at DESC")
+                .param("userId", userId)
+                .query((rs, row) -> new IncidentProject(rs.getObject("id", UUID.class), rs.getString("name")))
+                .list();
+    }
+
     public List<String> findDistinctEnvironmentsForOwner(UUID userId) {
         return jdbcClient.sql("""
                         SELECT DISTINCT i.environment
-                        FROM incidents i
-                        JOIN projects p ON p.id = i.project_id
-                        WHERE p.created_by_user_id = :userId
+                        """ + VISIBLE_INCIDENTS + """
                         ORDER BY i.environment ASC
                         """)
                 .param("userId", userId)

@@ -43,7 +43,7 @@ public class SessionAuthFilter extends OncePerRequestFilter {
             PathPatternParser.defaultInstance.parse("/api/v1/github/setup"),
             PathPatternParser.defaultInstance.parse("/webhooks/github"),
             PathPatternParser.defaultInstance.parse("/api/v1/errors"),
-            PathPatternParser.defaultInstance.parse("/api/v1/approvals/**"),
+            // Public approvals still need optional session authentication for organization projects.
             PathPatternParser.defaultInstance.parse("/internal/otlp/resolve"),
             PathPatternParser.defaultInstance.parse("/actuator/health"),
             PathPatternParser.defaultInstance.parse("/login"),

@@ -1,0 +1,16 @@
+spring:
+  mail:
+    host: localhost
+    port: 1025
+    username: ""
+    password: ""
+    properties:
+      mail.smtp:
+        auth: false
+        starttls.enable: false
+        starttls.required: false
+        ssl.enable: false
+app:
+  triage:
+    enabled: true
+    from: redgreen@example.test

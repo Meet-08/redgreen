@@ -514,6 +514,64 @@
     });
   }
 
+  // Reuse the authenticated detail view and update only the changing sections.
+  function watchTriage(panel) {
+    const seconds = Number(panel?.dataset.refresh);
+    if (!seconds) return;
+    setTimeout(async () => {
+      if (document.hidden || incidentDialog?.open) return watchTriage(panel);
+      try {
+        const response = await fetch(window.location.href, { credentials: 'same-origin', cache: 'no-store' });
+        if (response.redirected || [401, 403, 404].includes(response.status)) return;
+        if (response.ok) {
+          const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+          const next = page.getElementById('incident-triage');
+          if (!next) return;
+          const details = next.querySelector('details');
+          if (details && panel.querySelector('details[open]')) details.open = true;
+          if (!panel.isEqualNode(next)) {
+            panel.replaceWith(next);
+            panel = next;
+          }
+          const badges = page.querySelector('.detail-badges');
+          if (badges) document.querySelector('.detail-badges')?.replaceWith(badges);
+        }
+      } catch {
+        // Keep the last successful view during transient network failures.
+      }
+      watchTriage(panel);
+    }, seconds * 1000);
+  }
+
+  watchTriage(document.getElementById('incident-triage'));
+
+  const incidentDialog = document.getElementById('delete-incident-dialog');
+  const incidentDelete = document.getElementById('delete-incident');
+  const incidentConfirm = document.getElementById('confirm-delete-incident');
+  if (incidentDialog && incidentDelete && incidentConfirm) {
+    const banner = document.getElementById('incident-banner');
+    incidentDelete.addEventListener('click', () => incidentDialog.showModal());
+    incidentConfirm.addEventListener('click', async () => {
+      incidentDialog.close();
+      incidentDelete.disabled = true;
+      hideBanner(banner);
+      try {
+        const id = encodeURIComponent(incidentConfirm.dataset.incidentId);
+        const res = await fetch(`/api/v1/incidents/${id}`, { method: 'DELETE', credentials: 'same-origin' });
+        if (res.status === 204) {
+          window.location.replace('/incidents');
+          return;
+        }
+        const err = await readErrorJson(res);
+        showBanner(banner, err.error || 'Could not delete incident.');
+      } catch {
+        showBanner(banner, 'Network error while deleting incident. Refresh to check its status.');
+      } finally {
+        incidentDelete.disabled = false;
+      }
+    });
+  }
+
   /* Delete inactive project permanently */
   const deleteDialog = document.getElementById('delete-confirm-dialog');
   const deleteConfirmBtn = document.getElementById('delete-confirm-btn');

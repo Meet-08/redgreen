@@ -87,6 +87,8 @@ class IncidentJdbcRepositoryIntegrationTest {
                         """)
                 .query(UUID.class)
                 .single();
+        jdbcClient.sql("INSERT INTO user_github_installations (user_id, installation_id) VALUES (?, ?)")
+                .params(userId, installationId).update();
         projectId = jdbcClient.sql("""
                         INSERT INTO projects (
                             slug, name, api_key_prefix, api_key_hash,
@@ -195,6 +197,29 @@ class IncidentJdbcRepositoryIntegrationTest {
         assertThat(reopened.id()).isNotEqualTo(first.id());
         assertThat(reopened.isNewIncident()).isTrue();
         assertThat(reopened.occurrenceCount()).isEqualTo(1L);
+    }
+
+    @Test
+    void removingOrganizationLinkHidesIncidentsCountsAndFilterOptions() {
+        UUID id = repository.upsertOpenIncident(projectId, "staging", "b".repeat(64), "HIGH", null,
+                "Error", "msg", "stack", "GET", "/test", null, "{}", Instant.now()).id();
+        assertThat(repository.findDetailByIdAndOwner(id, userId)).isPresent();
+        assertThat(repository.findByOwner(userId, null, null, null, 1, 10).items()).hasSize(1);
+        assertThat(repository.countOpenByProjectForOwner(userId)).containsEntry(projectId, 1L);
+        assertThat(repository.findDistinctEnvironmentsForOwner(userId)).containsExactly("staging");
+        assertThat(repository.findProjectsForOwner(userId)).extracting("id").containsExactly(projectId);
+
+        jdbcClient.sql("DELETE FROM user_github_installations WHERE user_id = ?").param(userId).update();
+        assertThat(repository.findDetailByIdAndOwner(id, userId)).isEmpty();
+        assertThat(repository.findByOwner(userId, null, null, null, 1, 10).items()).isEmpty();
+        assertThat(repository.findByOwner(userId, projectId, "DETECTED", "staging", 1, 10).items()).isEmpty();
+        assertThat(repository.countOpenByProjectForOwner(userId)).isEmpty();
+        assertThat(repository.findDistinctEnvironmentsForOwner(userId)).isEmpty();
+        assertThat(repository.findProjectsForOwner(userId)).isEmpty();
+
+        jdbcClient.sql("UPDATE github_installations SET account_type = 'USER'").update();
+        assertThat(repository.findByOwner(userId, null, null, null, 1, 10).items()).hasSize(1);
+        assertThat(repository.findByOwner(UUID.randomUUID(), null, null, null, 1, 10).items()).isEmpty();
     }
 
     @Test

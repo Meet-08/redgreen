@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Strips sensitive keys (Authorization, Cookie, passwords, tokens, API keys, secrets, etc.)
@@ -66,6 +67,52 @@ public final class RequestContextSanitizer {
             "creditcard",
             "cvv"
     );
+
+    // Scan the whole identifier once, including application-specific suffixes. Check the
+    // assignment separately so repeated markers in a long identifier do not rescan its tail.
+    private static final Pattern LOG_KEY = Pattern.compile(
+            "(?i)(?:" + SENSITIVE_KEY_MARKERS.stream()
+                    .map(marker -> String.join("[-_.\\s]*+", marker.split("")))
+                    .collect(Collectors.joining("|")) + ")[\\w.$-]*+");
+    private static final Pattern LOG_ASSIGNMENT = Pattern.compile(
+            "(?i)(?:\\s+(?:access\\s+)?key)?(?:\\\\*+[\"'])?\\s*[:=]");
+    private static final Pattern EXCEPTION_CLASS = Pattern.compile(
+            "(?:^|[.$])[A-Z][a-zA-Z0-9]*(?:Exception|Error|Throwable)$");
+    private static final Pattern SOURCE_LOCATION = Pattern.compile(
+            "(?i)\\.(?:java|kt|kts|scala|groovy|js|jsx|ts|tsx|py|rb|go|rs|cs|php|c|cpp|h|swift):\\d+(?::\\d+)?(?![\\w.])");
+
+    public static String sanitizeLogLine(String text) {
+        String line = text.replaceAll("\\p{Cntrl}", " ");
+        Matcher key = LOG_KEY.matcher(line);
+        Matcher assignment = LOG_ASSIGNMENT.matcher(line);
+        while (key.find()) {
+            if (!assignment.region(key.end(), line.length()).lookingAt()) {
+                continue;
+            }
+            // Only an unquoted colon can introduce an exception message or a source line.
+            // Keep scanning: the diagnostic itself may be followed by a real credential.
+            if (assignment.group().equals(":") && isDiagnostic(line, key.start(), key.end())) {
+                continue;
+            }
+            // Values can contain spaces, quotes or nested data. Discard the rest of the line.
+            line = line.substring(0, key.start()) + "[REDACTED]";
+            break;
+        }
+        return scrubString(line);
+    }
+
+    private static boolean isDiagnostic(String line, int start, int end) {
+        // The sensitive marker may occur in the middle of a name, e.g. BadCredentialsException.
+        while (start > 0 && Character.isJavaIdentifierPart(line.charAt(start - 1))) {
+            start--;
+        }
+        String identifier = line.substring(start, end);
+        if (EXCEPTION_CLASS.matcher(identifier).find()) {
+            return true;
+        }
+        int dot = identifier.lastIndexOf('.');
+        return dot >= 0 && SOURCE_LOCATION.matcher(line).region(start + dot, line.length()).lookingAt();
+    }
 
     public static Map<String, Object> sanitize(Map<String, Object> rawContext) {
         if (rawContext == null || rawContext.isEmpty()) {
