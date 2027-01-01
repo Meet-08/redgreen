@@ -12,6 +12,7 @@ import com.meet.redgreen.features.incidents.IncidentJdbcRepository;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectSummary;
 import com.meet.redgreen.features.projects.ProjectService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -40,6 +41,9 @@ public class UiController {
     private final GitHubInstallationRepository installationRepository;
     private final IncidentJdbcRepository incidentJdbcRepository;
     private final ObjectMapper objectMapper;
+
+    @Value("${app.triage.enabled:false}")
+    private boolean triageEnabled;
 
     @GetMapping("/")
     public String root() {
@@ -143,6 +147,7 @@ public class UiController {
         addThemeAttributes(model);
         model.addAttribute("user", principal);
         model.addAttribute("incident", incident);
+        model.addAttribute("triageEnabled", triageEnabled);
         model.addAttribute("prettyContextJson", prettyPrintJson(incident.requestContextJson()));
         model.addAttribute("activeNav", "incidents");
         return "pages/incident-detail";

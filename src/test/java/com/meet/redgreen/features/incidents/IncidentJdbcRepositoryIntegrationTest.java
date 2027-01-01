@@ -87,6 +87,8 @@ class IncidentJdbcRepositoryIntegrationTest {
                         """)
                 .query(UUID.class)
                 .single();
+        jdbcClient.sql("INSERT INTO user_github_installations (user_id, installation_id) VALUES (?, ?)")
+                .params(userId, installationId).update();
         projectId = jdbcClient.sql("""
                         INSERT INTO projects (
                             slug, name, api_key_prefix, api_key_hash,

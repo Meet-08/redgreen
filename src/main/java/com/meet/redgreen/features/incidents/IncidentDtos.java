@@ -110,7 +110,12 @@ public final class IncidentDtos {
             Instant notifiedAt,
             Instant resolvedAt,
             Instant createdAt,
-            Instant updatedAt
+            Instant updatedAt,
+            String recentLogs,
+            Instant logsFetchedAt,
+            int triageAttempts,
+            boolean projectAvailable,
+            Instant approvalExpiresAt
     ) {
     }
 

@@ -18,12 +18,44 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class UiTemplateTest {
 
     private static final Instant NOW = Instant.parse("2026-12-30T15:00:00Z");
 
     private final TemplateEngine engine = TemplateEngine.createPrecompiled(ContentType.Html);
+
+    @Test
+    void triageRefreshesOnlyWhileWorkOrAnEmailDecisionIsPending() {
+        var incident = mock(IncidentDetail.class);
+        when(incident.projectAvailable()).thenReturn(true);
+        when(incident.status()).thenReturn("DETECTED");
+        assertThat(renderTriage(incident)).contains("Queued for triage", "data-refresh=\"5\"");
+
+        when(incident.logsFetchedAt()).thenReturn(NOW);
+        when(incident.recentLogs()).thenReturn("");
+        when(incident.llmSummary()).thenReturn("Unexpected <value>");
+        when(incident.suspectedFile()).thenReturn("Orders.java");
+        when(incident.suspectedLine()).thenReturn(42);
+        when(incident.status()).thenReturn("NOTIFIED");
+        when(incident.notifiedAt()).thenReturn(NOW);
+        when(incident.approvalExpiresAt()).thenReturn(Instant.now().plusSeconds(3600));
+        assertThat(renderTriage(incident)).contains("No matching logs", "Orders.java:42", "Unexpected &lt;value&gt;",
+                "Awaiting approval by email", "data-refresh=\"30\"");
+        when(incident.approvalExpiresAt()).thenReturn(Instant.EPOCH);
+        assertThat(renderTriage(incident)).contains("Approval links expired", "data-refresh=\"0\"");
+        when(incident.status()).thenReturn("APPROVED");
+        assertThat(renderTriage(incident)).contains("Approved", "data-refresh=\"0\"").doesNotContain("expired");
+    }
+
+    private String renderTriage(IncidentDetail incident) {
+        var output = new StringOutput();
+        engine.render("components/triage.jte", Map.of("incident", incident, "enabled", true,
+                "tsFmt", java.time.format.DateTimeFormatter.ISO_INSTANT), output);
+        return output.toString();
+    }
 
     @Test
     void loginPageRendersSnowWhiteThemeAndEscapesErrorMessage() {
@@ -352,7 +384,7 @@ class UiTemplateTest {
                 "b".repeat(64), "DETECTED", "HIGH", "4bf92f3577b34da6a3ce929d0e0e4736",
                 "panic", "unwrap on None", "thread 'main' panicked <img src=x onerror=alert(1)>",
                 "POST", "/api/orders/checkout", "abcdef1234", null, null, null, null,
-                "{\"order_id\":\"ord_42\"}", 5L, NOW, null, null, NOW, NOW
+                "{\"order_id\":\"ord_42\"}", 5L, NOW, null, null, NOW, NOW, "start\n<script>alert(1)</script>", NOW, 1, true, null
         );
 
         StringOutput output = new StringOutput();
@@ -377,6 +409,8 @@ class UiTemplateTest {
                 .contains("ord_42")
                 .doesNotContain("<img src=x onerror=alert(1)>")
                 .contains("&lt;img src=x onerror=alert(1)&gt;")
-                .contains("Sanitized request context");
+                .contains("Sanitized request context")
+                .contains("2 lines", "&lt;script&gt;alert(1)&lt;/script&gt;", "Triage is disabled")
+                .doesNotContain("<script>alert(1)</script>", "IncidentDetectedEvent");
     }
 }

@@ -6,6 +6,7 @@
 @import com.meet.redgreen.features.ui.UiThemes.ThemeOption
 @param SessionPrincipal user
 @param IncidentDetail incident
+@param boolean triageEnabled = false
 @param String prettyContextJson = "{}"
 @param String activeNav = "incidents"
 @param List<ThemeOption> themes
@@ -39,9 +40,11 @@
 
     <main class="page-main">
       <div class="container detail-stack">
-        <div>
+        <div class="incident-toolbar">
           <a href="/incidents" class="back-link">&larr; Back to incidents</a>
+          <button type="button" id="delete-incident" class="btn btn-danger btn-sm">Delete incident</button>
         </div>
+        <div id="incident-banner" role="alert" hidden></div>
 
         <div class="detail-header">
           <div class="detail-title-group">
@@ -59,6 +62,8 @@
             <span class="code-pill">${incident.occurrenceCount()} event${incident.occurrenceCount() == 1 ? "" : "s"}</span>
           </div>
         </div>
+
+        @template.components.triage(incident = incident, enabled = triageEnabled, tsFmt = tsFmt)
 
         <section class="card card-padded" aria-labelledby="meta-heading">
           <h2 id="meta-heading" class="section-heading">Details</h2>
@@ -189,21 +194,22 @@
           <pre class="code-snippet code-block-tall"><code>${prettyContextJson}</code></pre>
         </section>
 
-        <section class="card card-padded" aria-labelledby="triage-heading">
-          <h2 id="triage-heading" class="section-heading">Triage &amp; remediation</h2>
-          @if(incident.llmSummary() != null && !incident.llmSummary().isBlank())
-            <p class="triage-text">${incident.llmSummary()}</p>
-            @if(incident.llmRootCause() != null && !incident.llmRootCause().isBlank())
-              <p class="triage-sub">${incident.llmRootCause()}</p>
-            @endif
-            @if(incident.suspectedFile() != null && !incident.suspectedFile().isBlank())
-              <div class="code-pill">${incident.suspectedFile()}${incident.suspectedLine() != null ? ":" + incident.suspectedLine() : ""}</div>
-            @endif
-          @else
-            <p class="muted triage-empty">Automated log fetch, root-cause triage, approval links, and Red &rarr; Green fix runs will appear here once connected to <code class="mono">IncidentDetectedEvent</code>.</p>
-          @endif
-        </section>
       </div>
     </main>
+    <dialog id="delete-incident-dialog" class="rg-dialog" aria-labelledby="delete-incident-title" aria-describedby="delete-incident-desc">
+      <div class="rg-dialog-body">
+        <h2 id="delete-incident-title" class="rg-dialog-title">Delete incident permanently?</h2>
+        <p id="delete-incident-desc" class="rg-dialog-desc">
+          This removes the incident from <strong>${incident.projectName()} (${incident.environment()})</strong>
+          along with all recorded occurrences, saved logs, approval links and fix history. This cannot be undone.
+        </p>
+      </div>
+      <div class="rg-dialog-actions">
+        <form method="dialog">
+          <button type="submit" class="btn btn-secondary" autofocus>Cancel</button>
+        </form>
+        <button type="button" id="confirm-delete-incident" data-incident-id="${incident.id().toString()}" class="btn btn-danger">Delete incident</button>
+      </div>
+    </dialog>
   `
 )
