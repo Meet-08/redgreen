@@ -3,6 +3,7 @@ package com.meet.redgreen.features.ui;
 import com.meet.redgreen.features.auth.SessionPrincipal;
 import com.meet.redgreen.features.auth.SessionPrincipal.AuthMethod;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentDetail;
+import com.meet.redgreen.features.incidents.IncidentDtos.IncidentProject;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentSummary;
 import com.meet.redgreen.features.projects.ProjectDtos.ProjectSummary;
 import com.meet.redgreen.features.ui.UiController.InstallationOption;
@@ -258,11 +259,7 @@ class UiTemplateTest {
                 userId, 101L, "alice", "Alice", "alice@acme.com", null, NOW,
                 UUID.randomUUID(), NOW, NOW.plus(Duration.ofDays(30)), AuthMethod.COOKIE
         );
-        ProjectSummary project = new ProjectSummary(
-                projectId, "orders-api-a1b2c3d4", "Orders API", "rg_live_a1b2c3d4",
-                UUID.randomUUID(), 77L, "acme/orders-api", "main", "alice@acme.com",
-                "rg_orders_api_a1b2c3d4", true, userId, NOW, NOW
-        );
+        IncidentProject project = new IncidentProject(projectId, "Orders API");
         IncidentSummary inc = new IncidentSummary(
                 incidentId, projectId, "Orders API", "acme/orders-api", "staging",
                 "a".repeat(64), "DETECTED", "CRITICAL", "4bf92f3577b34da6a3ce929d0e0e4736",

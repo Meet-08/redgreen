@@ -3,11 +3,11 @@
 @import java.util.List
 @import com.meet.redgreen.features.auth.SessionPrincipal
 @import com.meet.redgreen.features.incidents.IncidentDtos.IncidentSummary
-@import com.meet.redgreen.features.projects.ProjectDtos.ProjectSummary
+@import com.meet.redgreen.features.incidents.IncidentDtos.IncidentProject
 @import com.meet.redgreen.features.ui.UiThemes.ThemeOption
 @param SessionPrincipal user
 @param List<IncidentSummary> incidents
-@param List<ProjectSummary> projects
+@param List<IncidentProject> projects
 @param List<String> statuses
 @param List<String> environments
 @param String selectedProject = ""
@@ -53,7 +53,7 @@
             <label for="filter-project" class="filter-label">Project</label>
             <select id="filter-project" name="project" class="select filter-select">
               <option value="">All projects</option>
-              @for(ProjectSummary p : projects)
+              @for(IncidentProject p : projects)
                 <option value="${p.id().toString()}" selected="${selectedProject.equals(p.id().toString())}">${p.name()}</option>
               @endfor
             </select>

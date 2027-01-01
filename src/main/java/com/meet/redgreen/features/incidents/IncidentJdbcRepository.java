@@ -2,6 +2,7 @@ package com.meet.redgreen.features.incidents;
 
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentDetail;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentPage;
+import com.meet.redgreen.features.incidents.IncidentDtos.IncidentProject;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentSummary;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentUpsertResult;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,20 @@ import java.util.UUID;
 public class IncidentJdbcRepository {
 
     public static final int DEFAULT_PAGE_SIZE = 100;
+
+    private static final String PROJECT_ACCESS = """
+            JOIN github_installations g ON g.id = p.github_installation_id
+            WHERE p.created_by_user_id = :userId
+              AND (g.account_type = 'USER' OR EXISTS (
+                  SELECT 1 FROM user_github_installations u
+                  WHERE u.user_id = :userId AND u.installation_id = g.id
+              ))
+            """;
+
+    private static final String VISIBLE_INCIDENTS = """
+            FROM incidents i
+            JOIN projects p ON p.id = i.project_id
+            """ + PROJECT_ACCESS;
 
     private static final RowMapper<IncidentSummary> SUMMARY_MAPPER = (rs, rowNum) -> {
         OffsetDateTime lastOccurredAt = rs.getObject("last_occurred_at", OffsetDateTime.class);
@@ -263,10 +278,7 @@ public class IncidentJdbcRepository {
                     i.occurrence_count,
                     i.last_occurred_at,
                     i.created_at
-                FROM incidents i
-                JOIN projects p ON p.id = i.project_id
-                WHERE p.created_by_user_id = :userId
-                """);
+                """ + VISIBLE_INCIDENTS);
         Map<String, Object> params = new HashMap<>();
         params.put("userId", userId);
         if (projectIdFilter != null) {
@@ -329,16 +341,7 @@ public class IncidentJdbcRepository {
                             (SELECT max(a.expires_at) FROM approval_tokens a
                              WHERE a.incident_id = i.id AND a.used_at IS NULL
                                AND a.sent_to_email = p.alert_email) AS approval_expires_at
-                        FROM incidents i
-                        JOIN projects p ON p.id = i.project_id
-                        JOIN github_installations g ON g.id = p.github_installation_id
-                        WHERE i.id = :incidentId
-                          AND (g.account_type = 'USER' OR EXISTS (
-                              SELECT 1 FROM user_github_installations u
-                              WHERE u.user_id = :userId AND u.installation_id = g.id
-                          ))
-                          AND p.created_by_user_id = :userId
-                        """)
+                        """ + VISIBLE_INCIDENTS + " AND i.id = :incidentId")
                 .param("incidentId", incidentId)
                 .param("userId", userId)
                 .query(DETAIL_MAPPER)
@@ -349,9 +352,7 @@ public class IncidentJdbcRepository {
         Map<UUID, Long> counts = new HashMap<>();
         jdbcClient.sql("""
                         SELECT i.project_id, COUNT(*) AS open_count
-                        FROM incidents i
-                        JOIN projects p ON p.id = i.project_id
-                        WHERE p.created_by_user_id = :userId
+                        """ + VISIBLE_INCIDENTS + """
                           AND i.status NOT IN ('RESOLVED', 'DISMISSED')
                         GROUP BY i.project_id
                         """)
@@ -364,12 +365,17 @@ public class IncidentJdbcRepository {
         return counts;
     }
 
+    public List<IncidentProject> findProjectsForOwner(UUID userId) {
+        return jdbcClient.sql("SELECT p.id, p.name FROM projects p " + PROJECT_ACCESS + " ORDER BY p.created_at DESC")
+                .param("userId", userId)
+                .query((rs, row) -> new IncidentProject(rs.getObject("id", UUID.class), rs.getString("name")))
+                .list();
+    }
+
     public List<String> findDistinctEnvironmentsForOwner(UUID userId) {
         return jdbcClient.sql("""
                         SELECT DISTINCT i.environment
-                        FROM incidents i
-                        JOIN projects p ON p.id = i.project_id
-                        WHERE p.created_by_user_id = :userId
+                        """ + VISIBLE_INCIDENTS + """
                         ORDER BY i.environment ASC
                         """)
                 .param("userId", userId)

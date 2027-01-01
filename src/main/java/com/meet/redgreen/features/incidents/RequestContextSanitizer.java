@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Strips sensitive keys (Authorization, Cookie, passwords, tokens, API keys, secrets, etc.)
@@ -66,6 +67,22 @@ public final class RequestContextSanitizer {
             "creditcard",
             "cvv"
     );
+
+    // Recognize the same aliases in log assignments, including "private_key" and "session.id".
+    private static final Pattern LOG_FIELD = Pattern.compile(
+            "(?i)(?:" + SENSITIVE_KEY_MARKERS.stream()
+                    .map(marker -> String.join("[-_.\\s]*+", marker.split("")))
+                    .collect(Collectors.joining("|")) + ")[\\w.-]*+[\"']?\\s*+[:=]");
+
+    public static String sanitizeLogLine(String text) {
+        String line = text.replaceAll("\\p{Cntrl}", " ");
+        Matcher field = LOG_FIELD.matcher(line);
+        // Values can contain spaces, quotes or nested data. Discard the rest of the line.
+        if (field.find()) {
+            line = line.substring(0, field.start()) + "[REDACTED]";
+        }
+        return scrubString(line);
+    }
 
     public static Map<String, Object> sanitize(Map<String, Object> rawContext) {
         if (rawContext == null || rawContext.isEmpty()) {

@@ -55,6 +55,8 @@ public final class IncidentDtos {
     ) {
     }
 
+    public record IncidentProject(UUID id, String name) {}
+
     public record IncidentPage(
             java.util.List<IncidentSummary> items,
             int page,

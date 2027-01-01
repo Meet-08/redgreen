@@ -98,7 +98,7 @@ public class UiController {
         String environment = normalizeOptionalEnvironment(envParam);
         int page = parsePageNumber(pageParam);
 
-        List<ProjectSummary> projects = projectService.listProjects(principal);
+        var projects = incidentJdbcRepository.findProjectsForOwner(principal.userId());
         List<String> environments = incidentJdbcRepository.findDistinctEnvironmentsForOwner(principal.userId());
         IncidentPage incidentPage = incidentJdbcRepository.findByOwner(
                 principal.userId(), projectId, status, environment, page, IncidentJdbcRepository.DEFAULT_PAGE_SIZE

@@ -22,7 +22,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -30,8 +29,6 @@ import java.util.stream.Collectors;
 @EnableScheduling
 @ConditionalOnProperty(name = "app.triage.enabled", havingValue = "true")
 class TriageWorker {
-    private static final Pattern SECRET = Pattern.compile(
-            "(?i)(authorization|cookie|password|passwd|secret|token|api[-_ ]?key|redgreen-key)[\"']?\\s*[:=].*");
     private final Semaphore slots = new Semaphore(4);
     private final TriageJdbcRepository jobs;
     private final OpenObserveClient logs;
@@ -88,6 +85,9 @@ class TriageWorker {
             if (recent == null) {
                 recent = fetch(job);
                 if (!jobs.saveLogs(job, recent)) return;
+            } else {
+                // Retries can reuse logs saved before the current redaction rules.
+                recent = recent.lines().map(TriageWorker::clean).collect(Collectors.joining("\n"));
             }
             stage = "model analysis";
             Analysis result = new Analysis(job.summary(), job.cause(), null, null);
@@ -139,8 +139,7 @@ class TriageWorker {
     }
 
     static String clean(String text) {
-        String line = SECRET.matcher(text.replaceAll("\\p{Cntrl}", " ")).replaceAll("[REDACTED]");
-        return (String) RequestContextSanitizer.sanitize(Map.of("message", line)).get("message");
+        return RequestContextSanitizer.sanitizeLogLine(text);
     }
 
     private void notifyRecipient(Job job, Analysis result) {

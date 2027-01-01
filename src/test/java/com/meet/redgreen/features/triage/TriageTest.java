@@ -36,7 +36,7 @@ class TriageTest {
     void retriesMissingOrIncompleteAnalysisWithoutSendingMail() {
         var jobs = mock(TriageJdbcRepository.class);
         var job = mock(TriageJdbcRepository.Job.class);
-        when(job.logs()).thenReturn("recent logs");
+        when(job.logs()).thenReturn("recent logs pwd=oldValue");
         when(job.stack()).thenReturn("stack");
         var builder = mock(ChatClient.Builder.class, RETURNS_DEEP_STUBS);
         when(builder.build().prompt().system(anyString()).user(anyString()).call().entity(TriageWorker.Analysis.class))
@@ -52,6 +52,8 @@ class TriageTest {
             worker.process(job);
             verify(jobs, times(attempt)).retry(job);
         }
+        verify(builder.build().prompt().system(anyString()), times(3))
+                .user("Stack:\nstack\nLogs:\nrecent logs [REDACTED]");
         verify(jobs, never()).saveAnalysis(any(), any());
         verifyNoInteractions(sender);
     }
@@ -86,6 +88,13 @@ class TriageTest {
     void removesCredentialsAndBoundsLogLines() {
         assertEquals("failed [REDACTED]", TriageWorker.clean("failed password=hunter2"));
         assertFalse(TriageWorker.clean("Bearer 123456789").contains("123456789"));
+        assertEquals("failed [REDACTED]", TriageWorker.clean("failed pwd=hunter2"));
+        assertEquals("failed [REDACTED]", TriageWorker.clean("failed PWD : 'two words'"));
+        assertEquals("status=ok", TriageWorker.clean("status=ok"));
+        for (String key : List.of("pwd", "db_pwd", "private_key", "session.id", "api key", "passphrase")) {
+            String line = "{\"details\":{\"" + key + "\": \"hunter2\"}}";
+            assertFalse(TriageWorker.clean(line).contains("hunter2"), key);
+        }
         assertEquals(1000, TriageWorker.clean("x".repeat(1500)).length());
     }
 
@@ -128,7 +137,8 @@ class TriageTest {
 
         var logs = mock(OpenObserveClient.class);
         when(logs.searchByTraceId("demo", trace, job.occurred().minusSeconds(120),
-                job.occurred().plusSeconds(5), 40)).thenReturn(List.of(Map.of("body", "last"), Map.of("body", "first")));
+                job.occurred().plusSeconds(5), 40)).thenReturn(List.of(
+                        Map.of("body", "{\"pwd\":\"jsonValue\"}"), Map.of("body", "first pwd=plainValue")));
         var builder = mock(ChatClient.Builder.class, RETURNS_DEEP_STUBS);
         when(builder.build().prompt().system(anyString()).user(anyString()).call().entity(TriageWorker.Analysis.class))
                 .thenReturn(new TriageWorker.Analysis("summary <b>test</b>", "cause", "File.java", 42));
@@ -141,7 +151,9 @@ class TriageTest {
         doReturn(sent).when(sender).createMimeMessage();
         var templates = TemplateEngine.createPrecompiled(ContentType.Html);
         new TriageWorker(jobs, logs, builder, sender, tx, app, templates, "test@example.test", "localhost").process(job);
-        assertEquals("first\nlast", db.sql("SELECT recent_logs FROM incidents WHERE logs_fetched_at IS NOT NULL")
+        String expectedLogs = "first [REDACTED]\n{\"[REDACTED]";
+        verify(builder.build().prompt().system(anyString())).user(endsWith("Logs:\n" + expectedLogs));
+        assertEquals(expectedLogs, db.sql("SELECT recent_logs FROM incidents WHERE logs_fetched_at IS NOT NULL")
                 .query(String.class).single());
         assertTrue(sent.isMimeType("text/html"));
         String html = (String) sent.getContent();
