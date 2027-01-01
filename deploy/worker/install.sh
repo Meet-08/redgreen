@@ -22,6 +22,7 @@ done
 install -d -o root -g rgworker -m 0750 "$base/jobs" /etc/redgreen-worker
 # The backend gets the publish group. The worker can only read its grants.
 getent group rgpublish >/dev/null || groupadd --system rgpublish
+install -d -o rgworker -g rgpublish -m 2750 "$base/ipc"
 install -d -o root -g rgpublish -m 2770 "$base/approvals"
 setfacl -m u:rgworker:rx,d:u:rgworker:r--,d:o::--- "$base/approvals"
 echo "RG_PUBLISH_GID=$(getent group rgpublish | cut -d: -f3)"
@@ -49,6 +50,13 @@ MemoryMax=7G
 MemorySwapMax=0
 CPUQuota=200%
 TasksMax=3072
+EOF
+install -d /etc/systemd/system/redgreen-worker@serve.service.d
+cat > /etc/systemd/system/redgreen-worker@serve.service.d/session.conf <<EOF
+[Service]
+Type=simple
+Restart=always
+RestartSec=3
 EOF
 systemctl daemon-reload
 systemctl enable --now redgreen-worker-firewall.service

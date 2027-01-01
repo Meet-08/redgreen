@@ -82,6 +82,15 @@ public final class RequestContextSanitizer {
             "(?i)\\.(?:java|kt|kts|scala|groovy|js|jsx|ts|tsx|py|rb|go|rs|cs|php|c|cpp|h|swift):\\d+(?::\\d+)?(?![\\w.])");
 
     public static String sanitizeLogLine(String text) {
+        return truncate(redactLine(text));
+    }
+
+    // Screen the entire line, even when a credential occurs beyond the log length limit.
+    public static boolean requiresRedaction(String text) {
+        return text.lines().anyMatch(line -> redactLine(line).contains("[REDACTED]"));
+    }
+
+    private static String redactLine(String text) {
         String line = text.replaceAll("\\p{Cntrl}", " ");
         Matcher key = LOG_KEY.matcher(line);
         Matcher assignment = LOG_ASSIGNMENT.matcher(line);
@@ -98,7 +107,7 @@ public final class RequestContextSanitizer {
             line = line.substring(0, key.start()) + "[REDACTED]";
             break;
         }
-        return scrubString(line);
+        return redactInline(line);
     }
 
     private static boolean isDiagnostic(String line, int start, int end) {
@@ -196,10 +205,17 @@ public final class RequestContextSanitizer {
     }
 
     private static String scrubString(String raw) {
+        return truncate(redactInline(raw));
+    }
+
+    private static String redactInline(String raw) {
         String scrubbed = INLINE_AUTH_SCHEME.matcher(raw).replaceAll("$1 [REDACTED]");
         scrubbed = INLINE_KNOWN_TOKEN.matcher(scrubbed).replaceAll("[REDACTED]");
         scrubbed = INLINE_URL_USERINFO.matcher(scrubbed).replaceAll("$1[REDACTED]@");
-        scrubbed = scrubUrlParams(scrubbed);
+        return scrubUrlParams(scrubbed);
+    }
+
+    private static String truncate(String scrubbed) {
         if (scrubbed.length() > MAX_STRING_LENGTH) {
             return scrubbed.substring(0, MAX_STRING_LENGTH);
         }

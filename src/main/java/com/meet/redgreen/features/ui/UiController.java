@@ -84,6 +84,23 @@ public class UiController {
         return "pages/dashboard";
     }
 
+    @GetMapping("/fix-runs")
+    public String fixRuns(@AuthenticationPrincipal SessionPrincipal principal,
+                          @RequestParam(defaultValue = "all") String filter,
+                          @RequestParam(defaultValue = "1") String page, Model model) {
+        int number = parsePageNumber(page);
+        int size = 25;
+        String selected = List.of("active", "failed", "pulls").contains(filter) ? filter : "all";
+        var rows = incidentJdbcRepository.runPage(principal.userId(), selected, number, size);
+        addThemeAttributes(model);
+        model.addAttribute("user", principal);
+        model.addAttribute("filter", selected);
+        model.addAttribute("page", number);
+        model.addAttribute("hasNext", rows.size() > size);
+        model.addAttribute("runs", rows.stream().limit(size).toList());
+        return "pages/fix-runs";
+    }
+
     @GetMapping("/incidents")
     public String incidents(
             @AuthenticationPrincipal SessionPrincipal principal,
@@ -147,6 +164,7 @@ public class UiController {
         addThemeAttributes(model);
         model.addAttribute("user", principal);
         model.addAttribute("incident", incident);
+        model.addAttribute("runs", incidentJdbcRepository.runsForOwner(incidentId, principal.userId()));
         model.addAttribute("triageEnabled", triageEnabled);
         model.addAttribute("prettyContextJson", prettyPrintJson(incident.requestContextJson()));
         model.addAttribute("activeNav", "incidents");

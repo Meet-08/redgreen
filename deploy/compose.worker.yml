@@ -5,7 +5,14 @@ services:
       - "${RG_PUBLISH_GID:?Set RG_PUBLISH_GID to the host rgpublish group ID}"
     environment:
       redgreen.worker.approvals-directory: /run/redgreen-approvals
+      redgreen.worker.socket: /run/redgreen-ipc/worker.sock
     volumes:
+      - type: bind
+        source: /var/lib/redgreen-worker/ipc
+        target: /run/redgreen-ipc
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         source: /var/lib/redgreen-worker/approvals
         target: /run/redgreen-approvals

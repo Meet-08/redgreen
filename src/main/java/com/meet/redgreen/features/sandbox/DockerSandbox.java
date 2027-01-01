@@ -14,6 +14,10 @@ import static com.meet.redgreen.features.sandbox.DockerCli.failure;
 class DockerSandbox {
     private final DockerCli docker;
 
+    private String diagnostics;
+
+    String diagnostics() { return diagnostics; }
+
     int test(AgentConfig config, Path checkout, String selector) {
         try (var phase = new Phase(); var workspace = new WorkspaceCopy(checkout)) {
             workspace.prepare();
@@ -24,6 +28,7 @@ class DockerSandbox {
             }
             int exit = selector == null ? phase.run(config.commands().get("test"))
                     : phase.runSingle(config.commands().get("test_single"), selector);
+            diagnostics = docker.output();
             if (exit >= 125) throw failure("test process");
             return exit;
         } catch (IOException e) {

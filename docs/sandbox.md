@@ -87,15 +87,21 @@ runtime.python\:pytest=registry.example.org/team/pytest@sha256:<64 lowercase hex
 
 Use `runtime: {image: 'python:pytest'}` in the repository. Raw registry references and floating tags cannot be supplied by the repository. Worker images need Linux, `/bin/sh`, `sleep infinity`, writable access to the copied workspace and Bash with TCP redirection when services are requested.
 
+## Agent tools
+
+The backend uses Spring AI ChatClientAgent with separate tools for each role. Red calls `stageRegression(path, content, selector, expectedFailure)`. Green calls `stageSource(path, content)`. Configure a model deployment that supports function calling. Each tool stages one candidate in memory and returns directly. The controller validates it, sends the file overlay to the worker and decides which tests must run. Free-form text cannot change files. No agent receives a shell, Git credentials, Docker access or a publication tool.
+
 ## Execution
 
 1. Run the full suite and retain its exit status.
-2. Add the regression test and run the selector. A passing test stops verification.
-3. Apply the patch and require the selector to pass.
+2. Generate a new regression test under the test root. Require exit 1, an expected diagnostic substring and a failure indicator. Reject common compilation or discovery errors. Retry up to three times, then stop if reproduction failed. Freeze the first reproducing test.
+3. Allow up to three single-file source replacements. Each attempt starts from the original source and frozen test. Retry when the selector or suite fails.
 4. Require a passing full suite even if baseline failed.
 
-Each step gets a new internal network, service data and workspace. Optional `commands.setup` and `commands.build` run as separate processes before each test. Use the exact setup and build templates in `ManifestPolicy`, for example `npm ci --offline` and `npm run build`. Create fixtures in the tests. Each command has ten minutes. Startup and setup errors abort verification. Results contain exit codes only. The worker cannot distinguish assertion failures from compilation failures on exit code alone.
+Each step gets a new internal network, service data and workspace. Optional `commands.setup` and `commands.build` run as separate processes before each test. Use the exact setup and build templates in `ManifestPolicy`, for example `npm ci --offline` and `npm run build`. Create fixtures in the tests. Each command has ten minutes. Startup and setup errors abort verification. The automatic path returns the exit code and up to 16 KiB of combined output per test command. Failure matching is heuristic. Choose a runner that prints the failure and returns a nonzero status when no tests match. Manual snapshots still use the original one-shot exit-code checks.
+
+The backend fetches default-branch history, checks out the incident commit (branch tip if missing), and rejects unrelated commits. It sends a filtered snapshot to the worker, capped at 30,000 files and 256 MiB. Each subsequent phase sends at most two changed files. The model receives sanitized incident details, runner diagnostics and up to 20 production source files totaling 60,000 characters, prioritizing filenames in the incident. Unsupported paths, symlinks, missing offline dependencies, truncated diagnostics or omitted source context may prevent a fix. Inspect generated changes before merging.
 
 Use an isolated Linux Docker worker with the Docker CLI. Review and provision the digest pins in `RuntimeCatalog` and `SandboxCatalog` before deployment. Missing images fail startup. Supply dependencies offline or provision a reviewed runtime image with a populated cache. For example, Gradle wrapper builds need the Gradle distribution as well as project dependencies.
 
-Keep the daemon and worker temporary directory private. Docker administrators can inspect container environments. The runner has no host bind mount or Docker socket. Container output is discarded. The launcher removes leftover labelled containers, anonymous volumes and networks under the run lock. Run the opt-in Java, Python and Node integration tests with `REDGREEN_DOCKER_TEST=true` and the Gradle test filter `*DockerSmokeTest` on a test daemon with runsc and the pinned images preloaded.
+Keep the daemon and worker temporary directory private. Docker administrators can inspect container environments. The runner has no host bind mount or Docker socket. Test output stays out of worker logs. The launcher removes leftover labelled containers, anonymous volumes and networks under the run lock. Run the opt-in Java, Python and Node integration tests with `REDGREEN_DOCKER_TEST=true` and the Gradle test filter `*DockerSmokeTest` on a test daemon with runsc and the pinned images preloaded.

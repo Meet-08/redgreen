@@ -124,6 +124,7 @@ public final class GitHubDtos {
             String token,
             @JsonProperty("expires_at") Instant expiresAt
     ) {
+        @Override public String toString() { return "InstallationTokenResponse[redacted]"; }
     }
 
     public record InstallationRecord(

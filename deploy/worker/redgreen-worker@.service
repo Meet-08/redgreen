@@ -27,7 +27,10 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_UNIX
-ReadWritePaths=/var/lib/redgreen-worker/state /var/lib/redgreen-worker/tmp
+ReadWritePaths=/var/lib/redgreen-worker/ipc /var/lib/redgreen-worker/state /var/lib/redgreen-worker/tmp
 ReadOnlyPaths=/var/lib/redgreen-worker/approvals
 InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock
 LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

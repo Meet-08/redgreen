@@ -1,6 +1,8 @@
 package com.meet.redgreen.features.ui;
 
 import com.meet.redgreen.features.auth.SessionPrincipal;
+import com.meet.redgreen.features.fix.FixPhase;
+import com.meet.redgreen.features.incidents.IncidentJdbcRepository.RunView;
 import com.meet.redgreen.features.auth.SessionPrincipal.AuthMethod;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentDetail;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentProject;
@@ -48,7 +50,60 @@ class UiTemplateTest {
         when(incident.approvalExpiresAt()).thenReturn(Instant.EPOCH);
         assertThat(renderTriage(incident)).contains("Approval links expired", "data-refresh=\"0\"");
         when(incident.status()).thenReturn("APPROVED");
-        assertThat(renderTriage(incident)).contains("Approved", "data-refresh=\"0\"").doesNotContain("expired");
+        assertThat(renderTriage(incident)).contains("Approved", "data-refresh=\"5\"").doesNotContain("expired");
+    }
+
+    @Test
+    void showsWorkerQueueAndActiveAttemptsUntilPublication() {
+        var incident = mock(IncidentDetail.class);
+        when(incident.status()).thenReturn("APPROVED");
+        when(incident.projectAvailable()).thenReturn(true);
+        assertThat(renderFix(incident)).contains("Waiting for worker").doesNotContain("Review PR");
+        when(incident.status()).thenReturn("FIXING");
+        assertThat(renderTriage(incident)).contains("data-refresh=\"5\"");
+        var active = new RunView(UUID.randomUUID(), UUID.randomUUID(), 1, "RED_VERIFIED", FixPhase.REGRESSION, 2, 1,
+                "abc", "redgreen/fix-123", "tests/<unsafe>.java", null, null, "team/app", null, null);
+        assertThat(renderFix(incident, active)).contains("Verify the frozen test", "Attempt 2 of 3",
+                "Failed before changes", "tests/&lt;unsafe&gt;.java").doesNotContain("Review PR");
+        when(incident.status()).thenReturn("PR_OPENED");
+        var done = new RunView(UUID.randomUUID(), UUID.randomUUID(), 2, "PR_OPENED", FixPhase.PUBLISH, null, 0,
+                "abc", "redgreen/fix-456", "test.java", "src/Main.java", 42, "team/app", null, null);
+        assertThat(renderFix(incident, done, active)).contains("https://github.com/team/app/pull/42",
+                "Review PR #42", "src/Main.java", "Previous runs").doesNotContain("Running");
+        assertThat(renderTriage(incident)).contains("data-refresh=\"0\"");
+    }
+
+    @Test
+    void hidesIrrelevantRunsAndRejectsUntrustedPullDestinations() {
+        var incident = mock(IncidentDetail.class);
+        when(incident.status()).thenReturn("FAILED");
+        assertThat(renderFix(incident)).doesNotContain("Automated fix");
+        var failed = new RunView(UUID.randomUUID(), UUID.randomUUID(), 1, "TIMED_OUT", FixPhase.PUBLISH, null, 0,
+                "abc", null, null, null, 1, "team/app", null, null);
+        assertThat(renderFix(incident, failed)).contains("Timed out", "Check GitHub").doesNotContain("Review PR");
+        var unsafe = new RunView(UUID.randomUUID(), UUID.randomUUID(), 1, "PR_OPENED", null, null, null,
+                "abc", null, null, null, 1, "evil.com/../../redirect", null, null);
+        assertThat(renderFix(incident, unsafe)).doesNotContain("href=");
+    }
+
+    @Test
+    void runListLinksToIncidentAndPreservesFilterOnPagination() {
+        var user = mock(SessionPrincipal.class);
+        when(user.githubLogin()).thenReturn("alice");
+        var run = new RunView(UUID.randomUUID(), UUID.randomUUID(), 1, "RUNNING", FixPhase.RED,
+                2, 0, "abc", "branch", null, null, null, "team/app", null, null);
+        var output = new StringOutput();
+        engine.render("pages/fix-runs.jte", Map.of("user", user, "runs", List.of(run),
+                "themes", UiThemes.ALL, "filter", "active", "hasNext", true), output);
+        assertThat(output.toString()).contains("/incidents/" + run.incident() + "#incident-fix", "Attempt 2 of 3",
+                "data-refresh=\"10\"", "filter=active&amp;page=2", "Generate a regression test");
+    }
+
+    private String renderFix(IncidentDetail incident, RunView... runs) {
+        var output = new StringOutput();
+        engine.render("components/remediation.jte", Map.of("incident", incident, "runs", List.of(runs),
+                "tsFmt", java.time.format.DateTimeFormatter.ISO_INSTANT), output);
+        return output.toString();
     }
 
     private String renderTriage(IncidentDetail incident) {

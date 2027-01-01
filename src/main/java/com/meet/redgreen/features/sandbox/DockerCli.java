@@ -11,6 +11,10 @@ import java.util.concurrent.TimeUnit;
 
 @Slf4j
 class DockerCli {
+    private volatile String output = "";
+
+    String output() { return output; }
+
     void create(List<String> args, Map<String, String> env) {
         if (env.isEmpty()) {
             require(args);
@@ -41,11 +45,21 @@ class DockerCli {
         command.addAll(args);
         try {
             var builder = new ProcessBuilder(command)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD);
+                    .redirectErrorStream(true);
             var process = builder.start();
+            output = "";
+            var reader = Thread.startVirtualThread(() -> {
+                try (var stream = process.getInputStream()) {
+                    byte[] head = stream.readNBytes(16384);
+                    stream.transferTo(java.io.OutputStream.nullOutputStream());
+                    output = new String(head, java.nio.charset.StandardCharsets.UTF_8);
+                } catch (IOException ignored) {
+                    // Missing diagnostics cannot establish reproduction.
+                }
+            });
             try {
                 if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) throw failure("timeout");
+                if (!reader.join(Duration.ofSeconds(5))) throw failure("output");
                 return process.exitValue();
             } finally {
                 if (process.isAlive()) process.destroyForcibly();
@@ -60,6 +74,8 @@ class DockerCli {
 
     static AppException.Internal failure(String operation) {
         log.error("Sandbox environment error during {}", operation);
-        return new AppException.Internal("Sandbox environment error during " + operation);
+        var error = new AppException.Internal("Sandbox environment error during " + operation);
+        if ("timeout".equals(operation)) error.initCause(new java.util.concurrent.TimeoutException());
+        return error;
     }
 }

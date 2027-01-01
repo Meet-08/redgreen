@@ -515,35 +515,50 @@
   }
 
   // Reuse the authenticated detail view and update only the changing sections.
-  function watchTriage(panel) {
+  function watchProgress(panel) {
     const seconds = Number(panel?.dataset.refresh);
     if (!seconds) return;
     setTimeout(async () => {
-      if (document.hidden || incidentDialog?.open) return watchTriage(panel);
+      if (document.hidden || incidentDialog?.open) return watchProgress(panel);
       try {
         const response = await fetch(window.location.href, { credentials: 'same-origin', cache: 'no-store' });
         if (response.redirected || [401, 403, 404].includes(response.status)) return;
         if (response.ok) {
           const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-          const next = page.getElementById('incident-triage');
+          const next = page.getElementById(panel.id);
           if (!next) return;
+          if (panel.id === 'run-list') {
+            if (panel.contains(document.activeElement) || panel.isEqualNode(next)) return watchProgress(panel);
+            panel.replaceWith(next);
+            return watchProgress(next);
+          }
           const details = next.querySelector('details');
           if (details && panel.querySelector('details[open]')) details.open = true;
           if (!panel.isEqualNode(next)) {
             panel.replaceWith(next);
             panel = next;
           }
+          const fix = document.getElementById('incident-fix');
+          const nextFix = page.getElementById('incident-fix');
+          if (fix && nextFix) {
+            const history = nextFix.querySelector('details');
+            if (history && fix.querySelector('details[open]')) history.open = true;
+            if (!fix.isEqualNode(nextFix)) fix.replaceWith(nextFix);
+          }
+          const nextDelete = page.getElementById('delete-incident');
+          if (incidentDelete && nextDelete) incidentDelete.disabled = nextDelete.disabled;
           const badges = page.querySelector('.detail-badges');
           if (badges) document.querySelector('.detail-badges')?.replaceWith(badges);
         }
       } catch {
         // Keep the last successful view during transient network failures.
       }
-      watchTriage(panel);
+      watchProgress(panel);
     }, seconds * 1000);
   }
 
-  watchTriage(document.getElementById('incident-triage'));
+  watchProgress(document.getElementById('incident-triage'));
+  watchProgress(document.getElementById('run-list'));
 
   const incidentDialog = document.getElementById('delete-incident-dialog');
   const incidentDelete = document.getElementById('delete-incident');
