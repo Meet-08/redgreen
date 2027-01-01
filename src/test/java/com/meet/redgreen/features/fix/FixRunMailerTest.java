@@ -56,6 +56,7 @@ class FixRunMailerTest {
             "FAILED,SUITE,SUITE_FAILED,failed,Run the full test suite,full test suite did not pass",
             "FAILED,REPRODUCE,NOT_REPRODUCED,failed,Reproduce the expected failure,did not reproduce",
             "FAILED,SUITE,AUTHORIZATION,failed,Authorize publication,could not confirm",
+            "TIMED_OUT,,DISPATCH_TIMEOUT,timed out,Dispatch to worker,within one hour",
             "TIMED_OUT,GREEN,EXPIRED,timed out,Generate a source patch,three hours",
             "TIMED_OUT,REGRESSION,TIMEOUT,timed out,Verify the frozen test,exceeded its time limit"
     })
@@ -73,7 +74,7 @@ class FixRunMailerTest {
         assertEquals(2, parts.size());
         for (var body : parts.values()) {
             assertTrue(body.contains(step));
-            if (failure != FixFailure.AUTHORIZATION) assertTrue(body.contains("attempt 3"));
+            assertEquals(failure.step == null, body.contains("attempt 3"));
             assertTrue(body.contains(reason));
             assertTrue(body.contains("https://redgreen.example.test/incidents/" + notice.incident() + "#incident-fix"));
             assertTrue(body.contains(notice.run().toString()));

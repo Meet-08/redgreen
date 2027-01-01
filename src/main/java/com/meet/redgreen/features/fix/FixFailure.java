@@ -2,6 +2,7 @@ package com.meet.redgreen.features.fix;
 
 // Only these descriptions can cross the mail boundary. Never forward arbitrary error_reason text.
 enum FixFailure {
+    DISPATCH_TIMEOUT("Dispatch to worker", "The worker did not start the fix within one hour of approval."),
     CHECKOUT("The repository or requested revision could not be checked out. Check repository access and the commit SHA."),
     SANDBOX("The worker could not initialize the checkout. Check the manifest and worker logs."),
     NO_SOURCE("Select source files", "No eligible production source files were found under the configured source root."),

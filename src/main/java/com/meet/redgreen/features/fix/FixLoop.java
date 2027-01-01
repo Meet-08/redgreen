@@ -140,10 +140,8 @@ final class FixLoop {
                 Path file = repo.resolve(name);
                 if (Files.size(file) > budget) continue;
                 String content = Files.readString(file);
-                if (!body(content)) continue;
-                String safe = clean(content);
-                if (safe.contains("[REDACTED]")) continue;
-                selected.put(name, safe);
+                if (!body(content) || RequestContextSanitizer.requiresRedaction(content)) continue;
+                selected.put(name, content);
                 budget -= content.length();
                 if (selected.size() >= 20) break;
             }

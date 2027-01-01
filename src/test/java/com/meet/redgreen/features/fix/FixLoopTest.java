@@ -60,6 +60,24 @@ class FixLoopTest {
         }
     }
 
+    @Test void bothAgentsSeeExactSourceIncludingLongLinesAndTrailingWhitespace() throws IOException {
+        String original = "class Service {\r\n\t// " + "a".repeat(1500) + " end  \r\n}\r\n";
+        Files.writeString(repo.resolve(source), original);
+        when(worker.test(anyString(), anyMap())).thenReturn(pass, fail, pass, pass);
+        run();
+        verify(agents).red(contains(original));
+        verify(agents).green(contains(original));
+    }
+
+    @Test void excludesEntireFilesWithLateCredentialsOrOverBudget() throws IOException {
+        Files.writeString(repo.resolve(source), "x".repeat(1400) + " pwd = sensitive");
+        Files.writeString(repo.resolve("src/Large.java"), "y".repeat(60001));
+        when(worker.test(anyString(), anyMap())).thenReturn(pass);
+        assertThrows(IOException.class, this::run);
+        assertEquals(FixFailure.NO_SOURCE, trace.failure());
+        verifyNoInteractions(agents);
+    }
+
     @Test void retriesBothLoopsAndRestoresOriginalOnEveryRejectedPatch() throws IOException {
         var outcomes = new ArrayDeque<>(List.of(pass, pass, fail, fail, pass, fail, pass, pass));
         when(worker.test(anyString(), anyMap())).thenAnswer(invocation -> {

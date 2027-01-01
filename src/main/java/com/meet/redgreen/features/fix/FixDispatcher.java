@@ -32,6 +32,7 @@ public class FixDispatcher {
 
     @Scheduled(fixedDelay = 60000)
     void expireInterruptedRuns() {
+        jobs.expireWaiting().forEach(run -> log.warn("run={} step=DISPATCH state=timed_out", run));
         jobs.expire().forEach(run -> log.warn("run={} step=REMEDIATION state=timed_out", run));
     }
 

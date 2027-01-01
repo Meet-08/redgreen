@@ -18,6 +18,34 @@ class FixJobs {
         @Override public String toString() { return "Job[" + run + "]"; }
     }
 
+    // Lock the same incident as claim(). Only the latest consumed approval can time out.
+    List<UUID> expireWaiting() {
+        return db.sql("""
+                WITH waiting AS (
+                    SELECT i.id AS incident_id, t.id AS run_id, coalesce(i.latest_commit_sha, 'HEAD') AS sha
+                    FROM incidents i
+                    CROSS JOIN LATERAL (
+                        SELECT id, used_at FROM approval_tokens
+                        WHERE incident_id=i.id AND action='APPROVE' AND used_at < expires_at
+                        ORDER BY used_at DESC, id DESC LIMIT 1
+                    ) t
+                    WHERE i.status='APPROVED' AND t.used_at <= now() - interval '1 hour'
+                      AND NOT EXISTS (SELECT 1 FROM fix_runs WHERE triggered_by_token_id=t.id OR id=t.id)
+                    FOR UPDATE OF i SKIP LOCKED
+                ), expired AS (
+                    INSERT INTO fix_runs(id, incident_id, triggered_by_token_id, attempt_number, status,
+                                         base_commit_sha, completed_at, error_reason, pr_email_due_at)
+                    SELECT run_id, incident_id, run_id,
+                           (SELECT coalesce(max(attempt_number),0)+1 FROM fix_runs f WHERE f.incident_id=w.incident_id),
+                           'TIMED_OUT', sha, now(), 'DISPATCH_TIMEOUT', now()
+                    FROM waiting w
+                    RETURNING id, incident_id
+                )
+                UPDATE incidents i SET status='FAILED' FROM expired e WHERE i.id=e.incident_id
+                RETURNING e.id
+                """).query(UUID.class).list();
+    }
+
     // A crashed backend must never replay a consumed approval or republish an ambiguous PR.
     List<UUID> expire() {
         return db.sql("""
