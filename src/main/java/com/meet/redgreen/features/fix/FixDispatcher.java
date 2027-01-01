@@ -26,7 +26,7 @@ public class FixDispatcher {
     FixDispatcher(FixJobs jobs, FixGit git, ChatClient.Builder builder, @Value("${redgreen.worker.socket}") Path socket) {
         this.jobs = jobs;
         this.git = git;
-        agents = FixLoop.agents(builder.build());
+        agents = new FixAgents(builder.build());
         this.socket = socket;
     }
 

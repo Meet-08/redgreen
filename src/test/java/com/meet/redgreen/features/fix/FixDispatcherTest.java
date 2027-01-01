@@ -1,9 +1,14 @@
 package com.meet.redgreen.features.fix;
 
 import com.meet.redgreen.features.sandbox.WorkerSession;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.*;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
 import java.nio.file.*;
 import java.util.*;
@@ -12,6 +17,31 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class FixDispatcherTest {
+    private ChatResponse tool(String name, String arguments) {
+        var call = new AssistantMessage.ToolCall("id", "function", name, arguments);
+        var message = AssistantMessage.builder().content("").toolCalls(List.of(call)).build();
+        return new ChatResponse(List.of(new Generation(message)));
+    }
+
+    @Test void toolsAllowOnlyOneFilePerTurn() {
+        var red = new FixAgents.RedTool();
+        var green = new FixAgents.GreenTool();
+        assertEquals("Staged for validation", red.stageRegression("one", "content", "selector", "failure"));
+        assertEquals("Already staged", red.stageRegression("two", "content", "other", "failure"));
+        assertEquals("Staged for validation", green.stageSource("one", "content"));
+        assertEquals("Already staged", green.stageSource("two", "content"));
+    }
+
+    @Test void invokesSourceToolInOneModelCall() {
+        var model = mock(ChatModel.class);
+        when(model.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(model.call(any(Prompt.class))).thenReturn(tool("stageSource", """
+                {"path":"src/App.java","content":"fix"}
+                """));
+        assertEquals(new FixLoop.Patch("src/App.java", "fix"), new FixAgents(ChatClient.create(model)).green("incident"));
+        verify(model).call(any(Prompt.class));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void onlyPublishesAfterVerificationAndRenewedAuthorization(boolean authorized) throws Exception {
@@ -20,11 +50,16 @@ class FixDispatcherTest {
         var worker = mock(WorkerSession.class);
         var job = new FixJobs.Job(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), 17L, "owner/repo", "main", "HEAD", "Failure");
-        var builder = mock(ChatClient.Builder.class, RETURNS_DEEP_STUBS);
-        var response = builder.build().prompt().system(anyString()).user(anyString()).call();
-        when(response.entity(FixLoop.Regression.class)).thenReturn(
-                new FixLoop.Regression("tests/Test.java", "test", "Test", "AssertionError"));
-        when(response.entity(FixLoop.Patch.class)).thenReturn(new FixLoop.Patch("src/App.java", "fix"));
+        var model = mock(ChatModel.class);
+        when(model.getOptions()).thenReturn(ToolCallingChatOptions.builder().build());
+        when(model.call(any(Prompt.class))).thenReturn(
+                tool("stageRegression", """
+                        {"path":"tests/Test.java","content":"test","selector":"Test","expectedFailure":"AssertionError"}
+                        """),
+                tool("stageSource", """
+                        {"path":"src/App.java","content":"fix"}
+                        """));
+        var builder = ChatClient.builder(model);
         var dispatcher = new FixDispatcher(jobs, git, builder, Path.of("unused"));
         var dirs = new ArrayList<Path>();
         when(git.checkout(eq(job), any())).thenAnswer(call -> {

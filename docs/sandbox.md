@@ -87,6 +87,10 @@ runtime.python\:pytest=registry.example.org/team/pytest@sha256:<64 lowercase hex
 
 Use `runtime: {image: 'python:pytest'}` in the repository. Raw registry references and floating tags cannot be supplied by the repository. Worker images need Linux, `/bin/sh`, `sleep infinity`, writable access to the copied workspace and Bash with TCP redirection when services are requested.
 
+## Agent tools
+
+The backend uses Spring AI ChatClientAgent with separate tools for each role. Red calls `stageRegression(path, content, selector, expectedFailure)`. Green calls `stageSource(path, content)`. Configure a model deployment that supports function calling. Each tool stages one candidate in memory and returns directly. The controller validates it, sends the file overlay to the worker and decides which tests must run. Free-form text cannot change files. No agent receives a shell, Git credentials, Docker access or a publication tool.
+
 ## Execution
 
 1. Run the full suite and retain its exit status.
