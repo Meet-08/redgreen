@@ -44,7 +44,7 @@ if [[ $1 == probe ]]; then
         -ec 'dmesg | grep -i gvisor'
     exit 0
 fi
-[[ $1 =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
+[[ $1 == serve || $1 =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
 # The verifier claims the approval atomically after validating the staged manifest.
 trap 'cleanup || exit 2' EXIT
 java -Xmx384m -Djava.io.tmpdir="$base/tmp" -cp '/opt/redgreen-worker/lib/*' \

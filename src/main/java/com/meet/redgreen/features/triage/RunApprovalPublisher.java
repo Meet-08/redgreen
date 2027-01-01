@@ -1,5 +1,7 @@
 package com.meet.redgreen.features.triage;
 
+import com.meet.redgreen.features.fix.FixDispatcher;
+import org.springframework.beans.factory.annotation.Autowired;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -22,6 +24,8 @@ import java.util.UUID;
 class RunApprovalPublisher {
     private final JdbcClient db;
     private final Path directory;
+    @Autowired(required = false)
+    private FixDispatcher dispatcher;
 
     RunApprovalPublisher(JdbcClient db, @Value("${redgreen.worker.approvals-directory}") Path directory) {
         this.db = db;
@@ -46,6 +50,7 @@ class RunApprovalPublisher {
                 rs.getObject("used_at", OffsetDateTime.class).toInstant())).list().forEach(grant -> {
             try {
                 grant.write(directory);
+                if (dispatcher != null) dispatcher.submit(grant.run());
             } catch (IOException e) {
                 log.error("Could not publish approval for run {} ({})", grant.run(), e.getClass().getSimpleName());
             }

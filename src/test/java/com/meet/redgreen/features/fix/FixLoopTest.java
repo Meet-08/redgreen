@@ -1,0 +1,98 @@
+package com.meet.redgreen.features.fix;
+
+import com.meet.redgreen.features.sandbox.WorkerSession;
+import com.meet.redgreen.features.sandbox.WorkerSession.*;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class FixLoopTest {
+    @TempDir Path repo;
+    private final WorkerSession worker = mock(WorkerSession.class);
+    private final FixLoop.Agents agents = mock(FixLoop.Agents.class);
+    private final List<String> frozen = new ArrayList<>();
+    private final Result pass = new Result(0, "OK");
+    private final Result fail = new Result(1, "Regression FAILED NullPointerException");
+    private final String test = "tests/Regression.java";
+    private final String source = "src/Service.java";
+
+    @BeforeEach void prepare() throws IOException {
+        Files.createDirectory(repo.resolve("src"));
+        Files.writeString(repo.resolve(source), "original");
+        when(agents.red(anyString())).thenReturn(new FixLoop.Regression(test, "frozen", "Regression", "NullPointerException"));
+        when(agents.green(anyString())).thenReturn(new FixLoop.Patch(source, "fixed"));
+    }
+
+    private FixLoop.Verified run() throws IOException {
+        return FixLoop.run(repo, new Roots("src", "tests", "gradle test --tests {test}", ""),
+                "Service.java", worker, agents, frozen::add);
+    }
+
+    @Test void retriesBothLoopsAndRestoresOriginalOnEveryRejectedPatch() throws IOException {
+        var outcomes = new ArrayDeque<>(List.of(pass, pass, fail, fail, pass, fail, pass, pass));
+        when(worker.test(anyString(), anyMap())).thenAnswer(invocation -> {
+            Map<String, Path> changes = invocation.getArgument(1);
+            if (!changes.isEmpty()) assertEquals("frozen", Files.readString(changes.get(test)));
+            return outcomes.remove();
+        });
+        when(agents.green(anyString())).thenAnswer(invocation -> {
+            assertEquals("original", Files.readString(repo.resolve(source)));
+            return new FixLoop.Patch(source, "fixed");
+        });
+        assertEquals(source, run().source());
+        assertEquals(List.of(test), frozen);
+        assertEquals("fixed", Files.readString(repo.resolve(source)));
+        assertTrue(outcomes.isEmpty());
+        verify(agents, times(2)).red(anyString());
+        verify(agents, times(3)).green(anyString());
+        verify(worker, times(3)).test(eq(""), anyMap());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "FAILED WrongException", "cannot find symbol NullPointerException", "no tests found NullPointerException"})
+    void unrelatedFailuresNeverReachGreen(String output) throws IOException {
+        when(worker.test(anyString(), anyMap())).thenReturn(pass, new Result(1, output));
+        assertThrows(IOException.class, this::run);
+        assertFalse(Files.exists(repo.resolve(test)));
+        verify(agents, times(3)).red(anyString());
+        verify(agents, never()).green(anyString());
+    }
+
+    @Test void baselineFailureDoesNotExcuseFailingSuite() throws IOException {
+        when(worker.test(anyString(), anyMap())).thenReturn(fail, fail, pass, fail, pass, fail, pass, fail);
+        assertThrows(IOException.class, this::run);
+        assertEquals("original", Files.readString(repo.resolve(source)));
+        assertEquals(List.of(test), frozen);
+    }
+
+    @Test void greenCannotEditFrozenTestOrWorkflows() throws IOException {
+        when(worker.test(anyString(), anyMap())).thenReturn(pass, fail);
+        when(agents.green(anyString())).thenReturn(new FixLoop.Patch(test, "bypass"),
+                new FixLoop.Patch(".github/workflows/build.yml", "bad"), new FixLoop.Patch("../outside.java", "bad"));
+        assertThrows(IOException.class, this::run);
+        assertEquals("frozen", Files.readString(repo.resolve(test)));
+        verify(worker, times(2)).test(anyString(), anyMap());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"../test.py", ".github/workflows/check.java", "/tmp/a.py", "src/../a.py",
+            ".env", ".git/config", "foo.pem", "gradlew", "tests\\..\\a.py"})
+    void rejectsUnsafeEdits(String path) {
+        assertFalse(FixLoop.eligible(path, "."));
+    }
+
+    @Test void failingRegressionSkipsSuiteAndStopsAfterThreeAttempts() throws IOException {
+        when(worker.test(anyString(), anyMap())).thenReturn(pass, fail);
+        assertThrows(IOException.class, this::run);
+        verify(worker).test(eq(""), anyMap());
+        verify(agents, times(3)).green(anyString());
+    }
+}

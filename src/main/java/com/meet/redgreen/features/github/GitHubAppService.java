@@ -29,6 +29,7 @@ public class GitHubAppService {
             Long githubRepoId,
             Map<String, String> permissions
     ) {
+        if (githubRepoId == null || githubRepoId <= 0) throw new AppException.BadRequest("Repository required");
         InstallationRecord installation = installationRepository.findById(installationUuid)
                 .map(GitHubInstallationEntity::toRecord)
                 .orElseThrow(() -> new AppException.NotFound("Installation"));

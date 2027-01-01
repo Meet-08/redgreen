@@ -1,0 +1,102 @@
+package com.meet.redgreen.features.fix;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.*;
+
+@Repository
+@RequiredArgsConstructor
+class FixJobs {
+    private final JdbcClient db;
+
+    record Job(UUID run, UUID incident, UUID project, UUID installation, long repoId, String repo,
+               String base, String sha, String context) {
+        String branch() { return "redgreen/fix-" + run; }
+        @Override public String toString() { return "Job[" + run + "]"; }
+    }
+
+    // A crashed backend must never replay a consumed approval or republish an ambiguous PR.
+    void expire() {
+        db.sql("""
+                WITH expired AS (
+                    UPDATE fix_runs SET status='TIMED_OUT', completed_at=now(), error_reason='Run interrupted or timed out'
+                    WHERE status IN ('RUNNING','RED_VERIFIED','GREEN_VERIFIED')
+                      AND id=triggered_by_token_id AND started_at < now() - interval '3 hours'
+                    RETURNING incident_id
+                )
+                UPDATE incidents SET status='FAILED' WHERE status='FIXING' AND id IN (SELECT incident_id FROM expired)
+                """).update();
+    }
+
+    @Transactional
+    public Optional<Job> claim(UUID run) {
+        var job = db.sql("""
+                SELECT i.id, i.project_id, p.github_installation_id, p.github_repo_id, p.repo_full_name,
+                       p.default_branch, coalesce(i.latest_commit_sha, 'HEAD') AS sha,
+                       concat_ws(chr(10), i.suspected_file, i.llm_summary, i.llm_root_cause, left(i.stack_trace, 8000)) AS context
+                FROM approval_tokens t JOIN incidents i ON i.id=t.incident_id
+                JOIN projects p ON p.id=i.project_id JOIN github_installations g ON g.id=p.github_installation_id
+                WHERE t.id=:run AND t.action='APPROVE' AND t.used_at < t.expires_at
+                  AND t.used_at > now() - interval '1 hour' AND t.sent_to_email=p.alert_email
+                  AND i.status='APPROVED' AND p.is_active AND g.status='ACTIVE'
+                  AND NOT EXISTS (SELECT 1 FROM fix_runs WHERE id=:run)
+                FOR UPDATE OF i SKIP LOCKED
+                """).param("run", run).query((r, n) -> new Job(run, r.getObject(1, UUID.class),
+                r.getObject(2, UUID.class), r.getObject(3, UUID.class), r.getLong(4), r.getString(5),
+                r.getString(6), r.getString(7), r.getString(8))).optional();
+        job.ifPresent(j -> {
+            db.sql("""
+                    INSERT INTO fix_runs(id, incident_id, triggered_by_token_id, attempt_number, status,
+                                         base_commit_sha, branch_name, started_at)
+                    SELECT :run, :incident, :run, coalesce(max(attempt_number),0)+1, 'RUNNING', :sha, :branch, now()
+                    FROM fix_runs WHERE incident_id=:incident
+                    """).param("run", run).param("incident", j.incident()).param("sha", j.sha())
+                    .param("branch", j.branch()).update();
+            db.sql("UPDATE incidents SET status='FIXING' WHERE id=:id").param("id", j.incident()).update();
+        });
+        return job;
+    }
+
+    void pin(Job j, String sha) {
+        db.sql("UPDATE fix_runs SET base_commit_sha=:sha WHERE id=:run")
+                .param("sha", sha).param("run", j.run()).update();
+    }
+
+    void freeze(Job j, String path) {
+        db.sql("""
+                UPDATE fix_runs SET status='RED_VERIFIED', test_file_path=:path,
+                    red_test_output='Expected failure observed (exit 1)' WHERE id=:run AND status='RUNNING'
+                """).param("path", path).param("run", j.run()).update();
+    }
+
+    boolean verified(Job j, FixLoop.Verified proof) {
+        return db.sql("""
+                UPDATE fix_runs f SET status='GREEN_VERIFIED', exit_code=0,
+                    green_test_output=:proof, changed_files=jsonb_build_array(CAST(:test AS text), CAST(:source AS text))
+                FROM incidents i JOIN projects p ON p.id=i.project_id
+                JOIN github_installations g ON g.id=p.github_installation_id
+                WHERE f.id=:run AND f.status='RED_VERIFIED' AND i.id=f.incident_id AND i.status='FIXING'
+                  AND p.is_active AND g.status='ACTIVE' AND g.id=:installation AND p.github_repo_id=:repo
+                  AND p.default_branch=:base AND p.repo_full_name=:name
+                """).param("run", j.run()).param("installation", j.installation()).param("repo", j.repoId())
+                .param("base", j.base()).param("name", j.repo()).param("test", proof.test()).param("source", proof.source())
+                .param("proof", "Baseline exit " + proof.baseline() + ", regression and full suite passed").update() == 1;
+    }
+
+    @Transactional
+    public void finish(Job j, FixGit.Pull pull, String failure) {
+        String status = pull == null ? "FAILED" : "PR_OPENED";
+        int updated = db.sql("""
+                UPDATE fix_runs SET status=:status, completed_at=now(), error_reason=:reason,
+                  pr_number=:number, pr_url=:url, pr_status=:state
+                WHERE id=:run AND status IN ('RUNNING','RED_VERIFIED','GREEN_VERIFIED')
+                """).param("run", j.run()).param("status", status).param("reason", failure)
+                .param("number", pull == null ? null : pull.number()).param("state", pull == null ? null : "OPEN")
+                .param("url", pull == null ? null : "https://github.com/" + j.repo() + "/pull/" + pull.number()).update();
+        if (updated == 1) db.sql("UPDATE incidents SET status=:status WHERE id=:id AND status='FIXING'")
+                .param("status", status).param("id", j.incident()).update();
+    }
+}

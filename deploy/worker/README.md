@@ -27,13 +27,38 @@ Check for `ExecMainStatus=0` and a zero exit status in `ExecStopPost`. This exer
 
 The probe needs the built-in Java 25 image. Verify the worker cannot reach the backend, instance metadata, external PostgreSQL or the internet before allowing real jobs. Never expose the daemon over TCP. Keep backend secrets and deployment files inaccessible to rgworker. The UID firewall applies to host sockets. Each phase also has its own internal bridge with no published ports. The shared host still has a common kernel and disk failure domain. Use a separate worker host for untrusted tenants.
 
-## Connect approvals and submit a trusted job
+## Enable automatic remediation on Ubuntu
 
-1. Add `deploy/compose.worker.yml` after `deploy/compose.prod.yml` when starting Compose. Set `RG_PUBLISH_GID` to the numeric group ID printed by the installer. The backend gets write access only to the approvals directory. The worker has read-only access to that directory. Keep the worker on a different UID from the backend. Verify ACLs after deployment and never mount this directory into a test container.
+1. Add `deploy/compose.worker.yml` after `deploy/compose.prod.yml` when starting Compose. Set `RG_PUBLISH_GID` to the numeric group ID printed by the installer. The backend writes grants and connects through a read-only mount of the IPC directory. Only the application socket is shared. Docker sockets stay private. The worker has read-only access to that directory. Keep the worker on a different UID from the backend. Verify ACLs after deployment and never mount this directory into a test container.
 2. Remove any legacy `project.*` entries from `/etc/redgreen-worker/policy.properties` (0640 root:rgworker). An empty file uses the built-in image catalog. Optional reviewed image overrides use `runtime.alias=repository@sha256:<digest>`. Escape colons in aliases with a backslash. Manifest changes are validated automatically.
 3. After a human confirms an approval, the backend publishes a grant within the next polling interval (30 seconds). Its filename is the approval row UUID used as the run ID. The four lines contain run ID, incident ID, project ID and approval time in epoch seconds. Grants expire one hour after approval. Never copy a grant into another job or generate one from client input.
-4. A trusted operator or dispatcher must verify the immutable commit and permitted changes, including protected paths. Stage a root-owned directory under `/var/lib/redgreen-worker/jobs/<run-uuid>/`. Provide plain UTF-8 files `project-id`, `incident-id` and `selector`, plus complete sanitized directories `baseline/` (approved checkout with red-green.agent.yml), `red/` (regression test added) and `green/` (test and patch). Use read-only access for rgworker, preserve executable bits and exclude credentials, symlinks and Git metadata. The validated baseline manifest drives all phases.
-5. Publish the finished directory atomically. Use the lowercase canonical UUID from the approved run. Submit with the system manager as a trusted operator. Never grant the backend general systemd or Docker access.
+4. After provisioning and probing, run the commands below. The service accepts one connection, holds the existing worker lock through the run, then restarts automatically. Stop it before using the probe or manual mode.
+
+~~~bash
+sudo systemctl enable --now redgreen-worker@serve.service
+sudo systemctl status redgreen-worker@serve.service
+sudo stat -c '%A %U %G' /var/lib/redgreen-worker/ipc/worker.sock
+sudo journalctl -fu redgreen-worker@serve.service
+~~~
+
+Expect a socket owned by rgworker with group rgpublish and mode 0660. Deploy the matching backend image with Git installed, triage enabled, Azure and mail configured, and both Compose files. Only enable automatic remediation for repositories whose source may be processed by the configured model. The backend checks out repository contents in its temporary storage. Budget space for Git history and two working copies. Use a small test repository with a supported offline runner and a deterministic defect first.
+
+Trigger a test incident with its commit SHA. Verify that no run starts before approval. Confirm the email action and inspect the run in PostgreSQL.
+
+~~~sql
+SELECT id, status, base_commit_sha, test_file_path, green_test_output, error_reason, pr_url
+FROM fix_runs ORDER BY created_at DESC LIMIT 5;
+~~~
+
+Verify the PR contains only the new test and one production file, targets the default branch and remains unmerged. Repeat with a failing unrelated test and confirm no PR appears. The socket session has a two-hour limit. Interrupted active rows time out after three hours. Check GitHub before retrying any ambiguous publication failure. A remote branch or PR may exist if the backend stopped during publication. A new attempt requires fresh approval.
+
+## Manual snapshot verification
+
+For manual mode omit the socket property and IPC mount, retain the approval mount and stop the automatic service. Follow steps 1–3 above for the approval.
+
+A trusted operator or dispatcher must verify the immutable commit and permitted changes, including protected paths. Stage a root-owned directory under `/var/lib/redgreen-worker/jobs/<run-uuid>/`. Provide plain UTF-8 files `project-id`, `incident-id` and `selector`, plus complete sanitized directories `baseline/` (approved checkout with red-green.agent.yml), `red/` (regression test added) and `green/` (test and patch). Use read-only access for rgworker, preserve executable bits and exclude credentials, symlinks and Git metadata. The validated baseline manifest drives all phases.
+
+Publish the finished directory atomically. Use the lowercase canonical UUID from the approved run. Submit with the system manager as a trusted operator. Never grant the backend general systemd or Docker access.
 
 ```bash
 sudo systemctl start "redgreen-worker@$run_id.service"

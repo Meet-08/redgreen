@@ -12,6 +12,10 @@ public final class WorkerMain {
     public static void main(String[] args) {
         try {
             if (args.length != 1) throw new AppException.BadRequest("Expected run ID");
+            if ("serve".equals(args[0])) {
+                WorkerSession.serve(Path.of("/var/lib/redgreen-worker"), catalog(Path.of("/etc/redgreen-worker/policy.properties")));
+                return;
+            }
             UUID id = UUID.fromString(args[0]);
             var result = execute(new DockerCli(), Path.of("/etc/redgreen-worker/policy.properties"),
                     Path.of("/var/lib/redgreen-worker"), id);
@@ -26,6 +30,14 @@ public final class WorkerMain {
 
     static FixVerification.Result execute(DockerCli docker, Path policy, Path base, UUID run) throws IOException {
         Path job = base.resolve("jobs").resolve(run.toString());
+        var catalog = catalog(policy);
+        for (Path dir : List.of(job, job.resolve("baseline"), job.resolve("red"), job.resolve("green"))) {
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) throw new AppException.BadRequest("Missing snapshot");
+        }
+        return staged(docker, base, run, job, catalog);
+    }
+
+    private static RuntimeCatalog catalog(Path policy) throws IOException {
         var images = new HashMap<String, String>();
         var settings = new Properties();
         try (var stream = Files.newBufferedReader(policy)) {
@@ -41,9 +53,11 @@ public final class WorkerMain {
         }
         var catalog = new RuntimeCatalog();
         catalog.setRuntimes(images);
-        for (Path dir : List.of(job, job.resolve("baseline"), job.resolve("red"), job.resolve("green"))) {
-            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) throw new AppException.BadRequest("Missing snapshot");
-        }
+        return catalog;
+    }
+
+    private static FixVerification.Result staged(DockerCli docker, Path base, UUID run, Path job,
+                                                  RuntimeCatalog catalog) throws IOException {
         var incident = UUID.fromString(Files.readString(job.resolve("incident-id")).strip());
         var approval = new RunApproval(base.resolve("approvals"), base.resolve("state"), run, incident);
         var verifier = new FixVerification(new AgentConfigParser(catalog), new DockerSandbox(docker), approval);
