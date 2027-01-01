@@ -58,7 +58,8 @@ public class FixDispatcher {
             stage = "sandbox initialization";
             var roots = worker.start(job.run(), job.incident(), job.project(), repo);
             stage = "regression verification";
-            var proof = FixLoop.run(repo, roots, job.context(), worker, agents, path -> jobs.freeze(job, path));
+            var proof = FixLoop.run(repo, roots, job.context(), worker, agents, path -> jobs.freeze(job, path),
+                    (phase, attempt, baseline) -> jobs.progress(job, phase, attempt, baseline));
             stage = "publication authorization";
             if (!jobs.verified(job, proof)) throw new IOException("Project unavailable");
             stage = "branch and PR publication";

@@ -34,7 +34,8 @@ final class FixLoop {
             + "syntaxerror|modulenotfounderror|error collecting|command not found|could not resolve");
 
     static Verified run(Path repo, Roots roots, String incident, WorkerSession worker, Agents agents,
-                        Consumer<String> frozen) throws IOException {
+                        Consumer<String> frozen, FixPhase.Progress progress) throws IOException {
+        progress.update(FixPhase.BASELINE, null, null);
         Result baseline = worker.test("", Map.of());
         var sources = sources(repo, roots, incident);
         if (sources.isEmpty()) throw new IOException("No eligible source");
@@ -42,6 +43,7 @@ final class FixLoop {
                 + "\nSingle test command " + roots.command() + "\nRepository notes " + clean(roots.instructions()) + "\nSources\n" + sources;
         String feedback = "\nBaseline exit " + baseline.exit();
         for (int red = 0; red < 3; red++) {
+            progress.update(FixPhase.RED, red + 1, baseline.exit());
             Regression test = agents.red(context + feedback);
             if (test == null || !eligible(test.path(), roots.tests()) || !body(test.content())
                     || !WorkerSession.validSelector(test.selector()) || test.expectedFailure() == null
@@ -53,6 +55,7 @@ final class FixLoop {
             Path file = repo.resolve(test.path());
             Files.createDirectories(file.getParent());
             Files.writeString(file, test.content(), StandardOpenOption.CREATE_NEW);
+            progress.update(FixPhase.REPRODUCE, red + 1, baseline.exit());
             Result result = worker.test(test.selector(), Map.of(test.path(), file));
             String output = clean(result.output());
             if (result.exit() != 1 || !output.contains(test.expectedFailure().strip())
@@ -65,6 +68,7 @@ final class FixLoop {
             String greenContext = context + "\nFrozen test\n" + test.content() + "\nFailure\n" + output;
             feedback = "";
             for (int green = 0; green < 3; green++) {
+                progress.update(FixPhase.GREEN, green + 1, baseline.exit());
                 Patch patch = agents.green(greenContext + feedback);
                 if (patch == null || !sources.containsKey(patch.path()) || !body(patch.content()) || patch.content().contains("[REDACTED]")) {
                     feedback = "\nChoose one of the listed source files.";
@@ -75,11 +79,15 @@ final class FixLoop {
                 if (original.equals(patch.content())) continue;
                 Files.writeString(source, patch.content());
                 var changes = Map.of(test.path(), file, patch.path(), source);
+                progress.update(FixPhase.REGRESSION, green + 1, baseline.exit());
                 Result single = worker.test(test.selector(), changes);
-                Result last = single.exit() == 0 && !INVALID.matcher(single.output()).find() ? worker.test("", changes) : single;
-                if (last.exit() == 0 && !INVALID.matcher(single.output()).find()
-                        && !INVALID.matcher(last.output()).find()) {
-                    return new Verified(test.path(), patch.path(), baseline.exit());
+                Result last = single;
+                if (single.exit() == 0 && !INVALID.matcher(single.output()).find()) {
+                    progress.update(FixPhase.SUITE, green + 1, baseline.exit());
+                    last = worker.test("", changes);
+                    if (last.exit() == 0 && !INVALID.matcher(last.output()).find()) {
+                        return new Verified(test.path(), patch.path(), baseline.exit());
+                    }
                 }
                 Files.writeString(source, original);
                 feedback = (single.exit() == 0 ? "\nSuite failed\n" : "\nRegression failed\n") + clean(last.output());

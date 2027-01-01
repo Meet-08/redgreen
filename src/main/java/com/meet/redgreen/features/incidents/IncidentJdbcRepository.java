@@ -1,6 +1,7 @@
 package com.meet.redgreen.features.incidents;
 
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentDetail;
+import com.meet.redgreen.features.fix.FixPhase;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentPage;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentProject;
 import com.meet.redgreen.features.incidents.IncidentDtos.IncidentSummary;
@@ -347,6 +348,51 @@ public class IncidentJdbcRepository {
                 .query(DETAIL_MAPPER)
                 .optional();
     }
+
+    public record RunView(UUID id, UUID incident, int number, String status, FixPhase phase, Integer attempt, Integer baseline,
+                          String commit, String branch, String test, String source, Integer pull, String repo,
+                          OffsetDateTime started, OffsetDateTime completed) {
+        public boolean failed() { return "FAILED".equals(status) || "TIMED_OUT".equals(status); }
+        public boolean opened() { return "PR_OPENED".equals(status); }
+        public String pullUrl() {
+            if (!opened() || pull == null || pull <= 0 || repo == null || !repo.matches("[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+")
+                    || repo.contains("..")) return null;
+            return "https://github.com/" + repo + "/pull/" + pull;
+        }
+    }
+
+    public List<RunView> runsForOwner(UUID incidentId, UUID userId) {
+        return runQuery(userId, " AND i.id=:incident ORDER BY f.attempt_number DESC")
+                .param("incident", incidentId).query(RUN_MAPPER).list();
+    }
+
+    public List<RunView> runPage(UUID userId, String filter, int page, int size) {
+        String clause = switch (filter) {
+            case "active" -> " AND f.status IN ('QUEUED','RUNNING','RED_VERIFIED','GREEN_VERIFIED')";
+            case "failed" -> " AND f.status IN ('FAILED','TIMED_OUT')";
+            case "pulls" -> " AND f.status='PR_OPENED'";
+            default -> "";
+        };
+        return runQuery(userId, clause + " ORDER BY f.created_at DESC, f.id DESC LIMIT :limit OFFSET :offset")
+                .param("limit", size + 1).param("offset", (long) (page - 1) * size).query(RUN_MAPPER).list();
+    }
+
+    private JdbcClient.StatementSpec runQuery(UUID userId, String clause) {
+        return jdbcClient.sql("""
+                SELECT f.id, f.incident_id, f.attempt_number, f.status, f.phase, f.phase_attempt, f.baseline_exit,
+                       f.base_commit_sha, f.branch_name, f.test_file_path, f.changed_files ->> 1 AS source,
+                       f.pr_number, p.repo_full_name, f.started_at, f.completed_at
+                FROM fix_runs f JOIN incidents i ON i.id=f.incident_id JOIN projects p ON p.id=i.project_id
+                """ + PROJECT_ACCESS + clause).param("userId", userId);
+    }
+
+    private static final RowMapper<RunView> RUN_MAPPER = (rs, n) ->
+            new RunView(rs.getObject("id", UUID.class), rs.getObject("incident_id", UUID.class), rs.getInt("attempt_number"),
+                        rs.getString("status"), rs.getString("phase") == null ? null : FixPhase.valueOf(rs.getString("phase")),
+                        rs.getObject("phase_attempt", Integer.class), rs.getObject("baseline_exit", Integer.class),
+                        rs.getString("base_commit_sha"), rs.getString("branch_name"), rs.getString("test_file_path"),
+                        rs.getString("source"), rs.getObject("pr_number", Integer.class), rs.getString("repo_full_name"),
+                        rs.getObject("started_at", OffsetDateTime.class), rs.getObject("completed_at", OffsetDateTime.class));
 
     public Map<UUID, Long> countOpenByProjectForOwner(UUID userId) {
         Map<UUID, Long> counts = new HashMap<>();

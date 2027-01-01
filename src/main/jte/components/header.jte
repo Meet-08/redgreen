@@ -44,6 +44,11 @@
           </a>
         </li>
         <li>
+          <a class="nav-link" href="/fix-runs" aria-current="${"runs".equals(activeNav) ? "page" : null}">
+            Fix runs
+          </a>
+        </li>
+        <li>
           <a class="nav-link" href="/projects/new" aria-current="${"connect".equals(activeNav) ? "page" : null}">
             Connect repository
           </a>

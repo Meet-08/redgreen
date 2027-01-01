@@ -12,7 +12,7 @@
 !{var count = incident.recentLogs() == null ? 0 : incident.recentLogs().lines().count();}
 !{var expiry = incident.approvalExpiresAt();}
 !{var awaiting = "NOTIFIED".equals(incident.status()) && incident.projectAvailable() && expiry != null && expiry.isAfter(Instant.now());}
-!{var refresh = pending && enabled && incident.projectAvailable();}
+!{var refresh = pending && enabled && incident.projectAvailable() || "APPROVED".equals(incident.status()) || "FIXING".equals(incident.status());}
 !{var state = switch (incident.status()) {
   case "DETECTED" -> !enabled ? "Triage is disabled on this server."
       : !incident.projectAvailable() ? "Triage paused. The project or GitHub installation is inactive."

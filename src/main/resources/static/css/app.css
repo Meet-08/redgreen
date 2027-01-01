@@ -1718,6 +1718,35 @@ dialog::backdrop {
   margin-block-end: 0.75rem;
 }
 
+.run-filters { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+#incident-fix { scroll-margin-top: 5rem; }
+#incident-fix:not(:has(.fix-panel)) { display: none; }
+.fix-panel { overflow-wrap: anywhere; }
+.fix-panel .section-header-row { flex-wrap: wrap; gap: 0.75rem; }
+.fix-steps { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.fix-steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.fix-steps .complete::before { content: none; }
+.fix-steps .current { border-color: var(--accent-indicator); color: var(--text-primary); font-weight: 600; }
+.fix-steps .stopped { border-color: var(--danger-dot); color: var(--danger-fg); }
+.fix-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  background: var(--accent-soft);
+  border-radius: 50%;
+  font: 600 0.75rem/1 monospace;
+}
+.complete .fix-icon, .current .fix-icon { background: var(--accent); color: var(--accent-contrast); }
+.stopped .fix-icon { background: var(--danger-bg); }
+.fix-state { flex-basis: 100%; font-size: 0.75rem; }
+@media (max-width: 60rem) {
+  .fix-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 35rem) {
+  .fix-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .pagination-bar {
   display: flex;
   flex-wrap: wrap;

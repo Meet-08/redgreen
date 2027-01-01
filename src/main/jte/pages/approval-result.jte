@@ -7,6 +7,7 @@
   repo = repo,
   incident = incident,
   content = @`
-    <p class="auth-desc">Your decision has been recorded. You can close this page.</p>
+    <p class="auth-desc">Your decision has been recorded.</p>
+    <a class="btn btn-primary" href="/incidents/${incident}" rel="noreferrer">${approve ? "Track fix progress" : "View incident"}</a>
   `
 )

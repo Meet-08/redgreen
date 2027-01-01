@@ -1,4 +1,5 @@
 @import java.time.ZoneOffset
+@import com.meet.redgreen.features.incidents.IncidentJdbcRepository.RunView
 @import java.time.format.DateTimeFormatter
 @import java.util.List
 @import com.meet.redgreen.features.auth.SessionPrincipal
@@ -6,6 +7,7 @@
 @import com.meet.redgreen.features.ui.UiThemes.ThemeOption
 @param SessionPrincipal user
 @param IncidentDetail incident
+@param List<RunView> runs = List.of()
 @param boolean triageEnabled = false
 @param String prettyContextJson = "{}"
 @param String activeNav = "incidents"
@@ -42,7 +44,7 @@
       <div class="container detail-stack">
         <div class="incident-toolbar">
           <a href="/incidents" class="back-link">&larr; Back to incidents</a>
-          <button type="button" id="delete-incident" class="btn btn-danger btn-sm">Delete incident</button>
+          <button type="button" id="delete-incident" class="btn btn-danger btn-sm" disabled="${"FIXING".equals(incident.status())}">Delete incident</button>
         </div>
         <div id="incident-banner" role="alert" hidden></div>
 
@@ -62,6 +64,8 @@
             <span class="code-pill">${incident.occurrenceCount()} event${incident.occurrenceCount() == 1 ? "" : "s"}</span>
           </div>
         </div>
+
+        @template.components.remediation(incident = incident, runs = runs, tsFmt = tsFmt)
 
         @template.components.triage(incident = incident, enabled = triageEnabled, tsFmt = tsFmt)
 

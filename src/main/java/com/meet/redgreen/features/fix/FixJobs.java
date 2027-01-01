@@ -50,8 +50,8 @@ class FixJobs {
         job.ifPresent(j -> {
             db.sql("""
                     INSERT INTO fix_runs(id, incident_id, triggered_by_token_id, attempt_number, status,
-                                         base_commit_sha, branch_name, started_at)
-                    SELECT :run, :incident, :run, coalesce(max(attempt_number),0)+1, 'RUNNING', :sha, :branch, now()
+                                         base_commit_sha, branch_name, started_at, phase)
+                    SELECT :run, :incident, :run, coalesce(max(attempt_number),0)+1, 'RUNNING', :sha, :branch, now(), 'CHECKOUT'
                     FROM fix_runs WHERE incident_id=:incident
                     """).param("run", run).param("incident", j.incident()).param("sha", j.sha())
                     .param("branch", j.branch()).update();
@@ -61,8 +61,16 @@ class FixJobs {
     }
 
     void pin(Job j, String sha) {
-        db.sql("UPDATE fix_runs SET base_commit_sha=:sha WHERE id=:run")
+        db.sql("UPDATE fix_runs SET base_commit_sha=:sha, phase='SANDBOX' WHERE id=:run")
                 .param("sha", sha).param("run", j.run()).update();
+    }
+
+    void progress(Job j, FixPhase phase, Integer attempt, Integer baseline) {
+        db.sql("""
+                UPDATE fix_runs SET phase=:phase, phase_attempt=:attempt, baseline_exit=:baseline
+                WHERE id=:run AND status IN ('RUNNING','RED_VERIFIED')
+                """).param("phase", phase.name()).param("attempt", attempt)
+                .param("baseline", baseline).param("run", j.run()).update();
     }
 
     void freeze(Job j, String path) {
@@ -74,7 +82,7 @@ class FixJobs {
 
     boolean verified(Job j, FixLoop.Verified proof) {
         return db.sql("""
-                UPDATE fix_runs f SET status='GREEN_VERIFIED', exit_code=0,
+                UPDATE fix_runs f SET status='GREEN_VERIFIED', phase='PUBLISH', phase_attempt=NULL, exit_code=0,
                     green_test_output=:proof, changed_files=jsonb_build_array(CAST(:test AS text), CAST(:source AS text))
                 FROM incidents i JOIN projects p ON p.id=i.project_id
                 JOIN github_installations g ON g.id=p.github_installation_id

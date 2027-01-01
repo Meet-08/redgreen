@@ -18,6 +18,7 @@ class FixLoopTest {
     @TempDir Path repo;
     private final WorkerSession worker = mock(WorkerSession.class);
     private final FixLoop.Agents agents = mock(FixLoop.Agents.class);
+    private final List<FixPhase> phases = new ArrayList<>();
     private final List<String> frozen = new ArrayList<>();
     private final Result pass = new Result(0, "OK");
     private final Result fail = new Result(1, "Regression FAILED NullPointerException");
@@ -33,7 +34,7 @@ class FixLoopTest {
 
     private FixLoop.Verified run() throws IOException {
         return FixLoop.run(repo, new Roots("src", "tests", "gradle test --tests {test}", ""),
-                "Service.java", worker, agents, frozen::add);
+                "Service.java", worker, agents, frozen::add, (phase, attempt, baseline) -> phases.add(phase));
     }
 
     @Test void retriesBothLoopsAndRestoresOriginalOnEveryRejectedPatch() throws IOException {
@@ -51,6 +52,9 @@ class FixLoopTest {
         assertEquals(List.of(test), frozen);
         assertEquals("fixed", Files.readString(repo.resolve(source)));
         assertTrue(outcomes.isEmpty());
+        assertEquals(List.of(FixPhase.BASELINE, FixPhase.RED, FixPhase.REPRODUCE, FixPhase.RED, FixPhase.REPRODUCE,
+                FixPhase.GREEN, FixPhase.REGRESSION, FixPhase.GREEN, FixPhase.REGRESSION, FixPhase.SUITE,
+                FixPhase.GREEN, FixPhase.REGRESSION, FixPhase.SUITE), phases);
         verify(agents, times(2)).red(anyString());
         verify(agents, times(3)).green(anyString());
         verify(worker, times(3)).test(eq(""), anyMap());
