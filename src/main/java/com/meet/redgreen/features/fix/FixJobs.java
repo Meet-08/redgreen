@@ -22,7 +22,8 @@ class FixJobs {
     List<UUID> expire() {
         return db.sql("""
                 WITH expired AS (
-                    UPDATE fix_runs SET status='TIMED_OUT', completed_at=now(), error_reason='Run interrupted or timed out'
+                    UPDATE fix_runs SET status='TIMED_OUT', completed_at=now(), error_reason='EXPIRED',
+                        pr_email_due_at=now()
                     WHERE status IN ('RUNNING','RED_VERIFIED','GREEN_VERIFIED')
                       AND id=triggered_by_token_id AND started_at < now() - interval '3 hours'
                     RETURNING id, incident_id
@@ -98,34 +99,48 @@ class FixJobs {
 
     static final int MAX_EMAIL_ATTEMPTS = 5;
 
-    record PullNotice(UUID run, UUID incident, String repo, int number, String email, int attempt) {
-        @Override public String toString() { return "PullNotice[" + run + "]"; }
+    // V8's delivery columns track one terminal notification per run, including failures.
+    record RunNotice(UUID run, UUID incident, String repo, Integer number, String email, int attempt,
+                     String status, FixPhase phase, Integer phaseAttempt, FixFailure failure) {
+        boolean opened() { return "PR_OPENED".equals(status); }
+
+        String step() {
+            if (failure.step != null) return failure.step;
+            String label = phase == null ? "Last step unavailable" : phase.label;
+            return phaseAttempt == null ? label : label + " (attempt " + phaseAttempt + ")";
+        }
+
+        @Override public String toString() { return "RunNotice[" + run + "]"; }
     }
 
     // Lease a committed notification without holding a DB connection during SMTP.
-    Optional<PullNotice> claimNotice() {
+    Optional<RunNotice> claimNotice() {
         return db.sql("""
                 WITH pending AS (
                     SELECT f.id, p.alert_email, p.repo_full_name
                     FROM fix_runs f JOIN incidents i ON i.id=f.incident_id
                     JOIN projects p ON p.id=i.project_id
                     JOIN github_installations g ON g.id=p.github_installation_id
-                    WHERE f.status='PR_OPENED' AND f.pr_email_due_at <= now()
+                    WHERE f.status IN ('PR_OPENED','FAILED','TIMED_OUT') AND f.pr_email_due_at <= now()
                       AND f.pr_email_sent_at IS NULL AND f.pr_email_attempts < :maxAttempts
                       AND p.is_active AND g.status='ACTIVE'
-                      AND f.pr_url=concat('https://github.com/', p.repo_full_name, '/pull/', f.pr_number)
+                      AND (f.status <> 'PR_OPENED' OR
+                           f.pr_url=concat('https://github.com/', p.repo_full_name, '/pull/', f.pr_number))
                     ORDER BY f.pr_email_due_at, f.id LIMIT 1 FOR UPDATE OF f SKIP LOCKED
                 )
                 UPDATE fix_runs f SET pr_email_attempts=f.pr_email_attempts+1,
                     pr_email_due_at=now() + interval '5 minutes'
                 FROM pending WHERE f.id=pending.id
                 RETURNING f.id, f.incident_id, pending.repo_full_name, f.pr_number,
-                          pending.alert_email, f.pr_email_attempts
-                """).param("maxAttempts", MAX_EMAIL_ATTEMPTS).query((r, n) -> new PullNotice(r.getObject(1, UUID.class), r.getObject(2, UUID.class),
-                r.getString(3), r.getInt(4), r.getString(5), r.getInt(6))).optional();
+                          pending.alert_email, f.pr_email_attempts, f.status, f.phase, f.phase_attempt, f.error_reason
+                """).param("maxAttempts", MAX_EMAIL_ATTEMPTS).query((r, n) -> new RunNotice(
+                r.getObject("id", UUID.class), r.getObject("incident_id", UUID.class), r.getString("repo_full_name"),
+                r.getObject("pr_number", Integer.class), r.getString("alert_email"), r.getInt("pr_email_attempts"),
+                r.getString("status"), r.getString("phase") == null ? null : FixPhase.valueOf(r.getString("phase")),
+                r.getObject("phase_attempt", Integer.class), FixFailure.fromStored(r.getString("error_reason")))).optional();
     }
 
-    boolean recordDelivery(PullNotice notice, boolean sent) {
+    boolean recordDelivery(RunNotice notice, boolean sent) {
         return db.sql("""
                 UPDATE fix_runs SET pr_email_sent_at=CASE WHEN :sent THEN now() END,
                     pr_email_due_at=CASE WHEN NOT :sent AND pr_email_attempts < :maxAttempts THEN now() + interval '1 minute' END
@@ -135,17 +150,17 @@ class FixJobs {
     }
 
     @Transactional
-    public void finish(Job j, FixGit.Pull pull, String failure) {
-        String status = pull == null ? "FAILED" : "PR_OPENED";
+    public void finish(Job j, FixGit.Pull pull, FixFailure failure) {
+        String status = pull != null ? "PR_OPENED" : failure == FixFailure.TIMEOUT ? "TIMED_OUT" : "FAILED";
         int updated = db.sql("""
                 UPDATE fix_runs SET status=:status, completed_at=now(), error_reason=:reason,
                   pr_number=:number, pr_url=:url, pr_status=:state,
-                  pr_email_due_at=CASE WHEN :status='PR_OPENED' THEN now() END
+                  pr_email_due_at=now()
                 WHERE id=:run AND status IN ('RUNNING','RED_VERIFIED','GREEN_VERIFIED')
-                """).param("run", j.run()).param("status", status).param("reason", failure)
+                """).param("run", j.run()).param("status", status).param("reason", failure == null ? null : failure.name())
                 .param("number", pull == null ? null : pull.number()).param("state", pull == null ? null : "OPEN")
                 .param("url", pull == null ? null : "https://github.com/" + j.repo() + "/pull/" + pull.number()).update();
         if (updated == 1) db.sql("UPDATE incidents SET status=:status WHERE id=:id AND status='FIXING'")
-                .param("status", status).param("id", j.incident()).update();
+                .param("status", pull == null ? "FAILED" : "PR_OPENED").param("id", j.incident()).update();
     }
 }

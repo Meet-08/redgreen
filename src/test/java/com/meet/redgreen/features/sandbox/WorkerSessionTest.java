@@ -39,6 +39,7 @@ class WorkerSessionTest {
         Files.writeString(repo.resolve("original"), "baseline");
         DockerSandbox sandbox = mock(DockerSandbox.class);
         when(sandbox.test(any(), any(), any())).thenAnswer(call -> {
+            if ("Timeout".equals(call.getArgument(2))) throw DockerCli.failure("timeout");
             Path work = call.getArgument(1);
             assertFalse(Files.exists(work.resolve(".git")));
             assertFalse(Files.exists(work.resolve("red-green.agent.yml")));
@@ -68,8 +69,10 @@ class WorkerSessionTest {
                 assertEquals(new WorkerSession.Result(1, "diagnostic"),
                         client.test("New", Map.of("tests/New.java", overlay)));
                 assertEquals(0, client.test("", Map.of()).exit());
+                assertThrows(SocketTimeoutException.class, () -> client.test("Timeout", Map.of()));
             }
-            assertTrue(future.get());
+            var failure = assertThrows(ExecutionException.class, future::get);
+            assertInstanceOf(TimeoutException.class, failure.getCause().getCause());
             String log = output.getAll();
             assertTrue(log.contains("run=" + run + " step=APPROVAL_GRANT state=consumed"));
             assertTrue(log.contains("run=" + run + " step=TEST sequence=2 scope=single state=completed exit=1"));

@@ -53,9 +53,17 @@ public class FixDispatcher {
         });
     }
 
+    private static boolean timedOut(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.util.concurrent.TimeoutException || cause instanceof java.net.SocketTimeoutException
+                    || cause instanceof java.net.http.HttpTimeoutException) return true;
+        }
+        return false;
+    }
+
     void execute(FixJobs.Job job, WorkerSession worker) {
         Path repo = null;
-        String stage = "checkout";
+        FixFailure failure = FixFailure.CHECKOUT;
         FixGit.Pull pull = null;
         var trace = new FixPhase.Trace(job.run(), (phase, attempt, baseline) -> jobs.progress(job, phase, attempt, baseline));
         try {
@@ -65,22 +73,32 @@ public class FixDispatcher {
             String sha = git.checkout(job, repo);
             jobs.pin(job, sha);
             log.info("run={} step=CHECKOUT state=completed sha={}", job.run(), sha);
-            stage = "sandbox initialization";
+            failure = FixFailure.SANDBOX;
             log.info("run={} step=SANDBOX state=started", job.run());
             var roots = worker.start(job.run(), job.incident(), job.project(), repo);
             log.info("run={} step=SANDBOX state=ready", job.run());
-            stage = "regression verification";
+            failure = null;
             var proof = FixLoop.run(repo, roots, job.context(), worker, agents, path -> jobs.freeze(job, path), trace);
-            stage = "publication authorization";
+            failure = FixFailure.AUTHORIZATION;
             log.info("run={} step=AUTHORIZE_PUBLICATION state=started", job.run());
             if (!jobs.verified(job, proof)) throw new IOException("Project unavailable");
             log.info("run={} step=AUTHORIZE_PUBLICATION state=approved", job.run());
-            stage = "branch and PR publication";
+            failure = FixFailure.PUBLISH;
             pull = git.publish(job, repo, proof);
         } catch (Exception e) {
-            if ("regression verification".equals(stage)) trace.outcome("aborted");
-            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            log.warn("run={} step=REMEDIATION state=aborted stage=\"{}\" error={}", job.run(), stage, e.getClass().getSimpleName());
+            if (failure == null) {
+                trace.outcome("aborted");
+                failure = trace.failure();
+            }
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+                failure = FixFailure.INTERRUPTED;
+            } else if (timedOut(e) || (e instanceof IOException && worker.deadlineReached() && failure != FixFailure.PUBLISH)) {
+                failure = FixFailure.TIMEOUT;
+            } else if (e instanceof java.io.EOFException || e instanceof java.nio.channels.ClosedChannelException) {
+                failure = FixFailure.WORKER;
+            }
+            log.warn("run={} step=REMEDIATION state=aborted reason={} error={}", job.run(), failure, e.getClass().getSimpleName());
         } finally {
             if (repo != null) {
                 try (var files = Files.walk(repo)) {
@@ -90,8 +108,9 @@ public class FixDispatcher {
                     log.error("run={} step=CLEANUP state=failed", job.run());
                 }
             }
-            jobs.finish(job, pull, pull == null ? stage : null);
-            log.info("run={} step=REMEDIATION state={}", job.run(), pull == null ? "failed" : "pr_opened");
+            jobs.finish(job, pull, pull == null ? failure : null);
+            String state = pull != null ? "pr_opened" : failure == FixFailure.TIMEOUT ? "timed_out" : "failed";
+            log.info("run={} step=REMEDIATION state={}", job.run(), state);
         }
     }
 }

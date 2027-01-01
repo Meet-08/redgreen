@@ -30,6 +30,29 @@ public enum FixPhase {
         private final Progress progress;
         private FixPhase phase;
         private int attempt;
+        private FixFailure failure;
+
+        java.io.IOException stop(FixFailure reason) {
+            failure = reason;
+            return new java.io.IOException(reason.name());
+        }
+
+        FixFailure failure() {
+            if (failure != null) return failure;
+            return phase == RED || phase == GREEN ? FixFailure.AGENT : FixFailure.UNKNOWN;
+        }
+
+        java.io.IOException exhausted() {
+            outcome("attempts_exhausted");
+            return stop(switch (phase) {
+                case RED -> FixFailure.RED_REJECTED;
+                case REPRODUCE -> FixFailure.NOT_REPRODUCED;
+                case GREEN -> FixFailure.GREEN_REJECTED;
+                case REGRESSION -> FixFailure.REGRESSION_FAILED;
+                case SUITE -> FixFailure.SUITE_FAILED;
+                default -> FixFailure.UNKNOWN;
+            });
+        }
 
         Trace(UUID run, Progress progress) {
             this.run = run;

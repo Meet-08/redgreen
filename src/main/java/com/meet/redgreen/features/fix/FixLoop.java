@@ -39,7 +39,7 @@ final class FixLoop {
         Result baseline = worker.test("", Map.of());
         progress.result(baseline.exit() == 0 ? "passed" : "failed", baseline.exit());
         var sources = sources(repo, roots, incident);
-        if (sources.isEmpty()) throw new IOException("No eligible source");
+        if (sources.isEmpty()) throw progress.stop(FixFailure.NO_SOURCE);
         String context = clean(incident) + "\nWorkspace " + roots.source() + " tests " + roots.tests()
                 + "\nSingle test command " + roots.command() + "\nRepository notes " + clean(roots.instructions()) + "\nSources\n" + sources;
         String feedback = "\nBaseline exit " + baseline.exit();
@@ -106,11 +106,9 @@ final class FixLoop {
                 Files.writeString(source, original);
                 feedback = (single.exit() == 0 ? "\nSuite failed\n" : "\nRegression failed\n") + clean(last.output());
             }
-            progress.outcome("attempts_exhausted");
-            throw new IOException("Green attempts exhausted");
+            throw progress.exhausted();
         }
-        progress.outcome("attempts_exhausted");
-        throw new IOException("Red attempts exhausted");
+        throw progress.exhausted();
     }
 
     private static final Pattern SECRET = Pattern.compile(

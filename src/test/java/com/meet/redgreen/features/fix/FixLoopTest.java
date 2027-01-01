@@ -23,6 +23,7 @@ class FixLoopTest {
     private final WorkerSession worker = mock(WorkerSession.class);
     private final FixLoop.Agents agents = mock(FixLoop.Agents.class);
     private final List<FixPhase> phases = new ArrayList<>();
+    private final FixPhase.Trace trace = new FixPhase.Trace(runId, (phase, attempt, baseline) -> phases.add(phase));
     private final List<String> frozen = new ArrayList<>();
     private final Result pass = new Result(0, "OK");
     private final Result fail = new Result(1, "Regression FAILED NullPointerException");
@@ -38,8 +39,7 @@ class FixLoopTest {
 
     private FixLoop.Verified run() throws IOException {
         return FixLoop.run(repo, new Roots("src", "tests", "gradle test --tests {test}", ""),
-                "Service.java", worker, agents, frozen::add,
-                new FixPhase.Trace(runId, (phase, attempt, baseline) -> phases.add(phase)));
+                "Service.java", worker, agents, frozen::add, trace);
     }
 
     @Test
@@ -88,6 +88,7 @@ class FixLoopTest {
     void unrelatedFailuresNeverReachGreen(String output) throws IOException {
         when(worker.test(anyString(), anyMap())).thenReturn(pass, new Result(1, output));
         assertThrows(IOException.class, this::run);
+        assertEquals(FixFailure.NOT_REPRODUCED, trace.failure());
         assertFalse(Files.exists(repo.resolve(test)));
         verify(agents, times(3)).red(anyString());
         verify(agents, never()).green(anyString());
@@ -96,6 +97,7 @@ class FixLoopTest {
     @Test void baselineFailureDoesNotExcuseFailingSuite() throws IOException {
         when(worker.test(anyString(), anyMap())).thenReturn(fail, fail, pass, fail, pass, fail, pass, fail);
         assertThrows(IOException.class, this::run);
+        assertEquals(FixFailure.SUITE_FAILED, trace.failure());
         assertEquals("original", Files.readString(repo.resolve(source)));
         assertEquals(List.of(test), frozen);
     }
@@ -105,6 +107,7 @@ class FixLoopTest {
         when(agents.green(anyString())).thenReturn(new FixLoop.Patch(test, "bypass"),
                 new FixLoop.Patch(".github/workflows/build.yml", "bad"), new FixLoop.Patch("../outside.java", "bad"));
         assertThrows(IOException.class, this::run);
+        assertEquals(FixFailure.GREEN_REJECTED, trace.failure());
         assertEquals("frozen", Files.readString(repo.resolve(test)));
         verify(worker, times(2)).test(anyString(), anyMap());
     }
@@ -119,6 +122,7 @@ class FixLoopTest {
     @Test void failingRegressionSkipsSuiteAndStopsAfterThreeAttempts() throws IOException {
         when(worker.test(anyString(), anyMap())).thenReturn(pass, fail);
         assertThrows(IOException.class, this::run);
+        assertEquals(FixFailure.REGRESSION_FAILED, trace.failure());
         verify(worker).test(eq(""), anyMap());
         verify(agents, times(3)).green(anyString());
     }

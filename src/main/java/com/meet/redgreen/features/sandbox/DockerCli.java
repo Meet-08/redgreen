@@ -74,6 +74,8 @@ class DockerCli {
 
     static AppException.Internal failure(String operation) {
         log.error("Sandbox environment error during {}", operation);
-        return new AppException.Internal("Sandbox environment error during " + operation);
+        var error = new AppException.Internal("Sandbox environment error during " + operation);
+        if ("timeout".equals(operation)) error.initCause(new java.util.concurrent.TimeoutException());
+        return error;
     }
 }

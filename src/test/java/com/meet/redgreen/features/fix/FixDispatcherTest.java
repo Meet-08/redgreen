@@ -44,6 +44,24 @@ class FixDispatcherTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void recordsWorkerDisconnectOrTimeoutWithoutPublishing(boolean expired) throws Exception {
+        var jobs = mock(FixJobs.class);
+        var git = mock(FixGit.class);
+        var worker = mock(WorkerSession.class);
+        var job = new FixJobs.Job(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), 17L, "owner/repo", "main", "HEAD", "Failure");
+        var dispatcher = new FixDispatcher(jobs, git, mock(ChatClient.Builder.class), Path.of("unused"));
+        when(worker.start(any(), any(), any(), any())).thenReturn(new WorkerSession.Roots("src", "tests", "", ""));
+        when(worker.test(eq(""), anyMap())).thenThrow(new java.io.EOFException("private diagnostics"));
+        when(worker.deadlineReached()).thenReturn(expired);
+        dispatcher.execute(job, worker);
+        verify(jobs).progress(job, FixPhase.BASELINE, null, null);
+        verify(jobs).finish(job, null, expired ? FixFailure.TIMEOUT : FixFailure.WORKER);
+        verify(git, never()).publish(any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void onlyPublishesAfterVerificationAndRenewedAuthorization(boolean authorized) throws Exception {
         var jobs = mock(FixJobs.class);
         var git = mock(FixGit.class);
@@ -80,7 +98,7 @@ class FixDispatcherTest {
         verify(jobs).freeze(job, "tests/Test.java");
         verify(jobs).verified(eq(job), any());
         verify(git, times(authorized ? 1 : 0)).publish(eq(job), any(), any());
-        verify(jobs).finish(job, authorized ? pull : null, authorized ? null : "publication authorization");
+        verify(jobs).finish(job, authorized ? pull : null, authorized ? null : FixFailure.AUTHORIZATION);
         assertFalse(Files.exists(dirs.getFirst()));
         assertEquals("redgreen/fix-" + job.run(), job.branch());
     }

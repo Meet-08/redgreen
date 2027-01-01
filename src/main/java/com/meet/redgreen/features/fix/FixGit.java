@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @Component
 @ConditionalOnProperty(name = "redgreen.worker.socket")
@@ -46,7 +47,7 @@ final class FixGit {
         return app.mintInstallationToken(job.installation(), job.repoId(), permissions).token();
     }
 
-    String checkout(FixJobs.Job job, Path repo) throws IOException, InterruptedException {
+    String checkout(FixJobs.Job job, Path repo) throws IOException, InterruptedException, TimeoutException {
         if (!job.repo().matches("[\\w-]+/[\\w.-]+") || job.repo().contains("..")
                 || !job.base().matches("[\\w][\\w./-]*") || job.base().contains("..")
                 || !job.sha().matches("HEAD|[a-fA-F0-9]{7,40}")) throw new IOException("Invalid target");
@@ -62,7 +63,7 @@ final class FixGit {
         return sha;
     }
 
-    Pull publish(FixJobs.Job job, Path repo, FixLoop.Verified proof) throws IOException, InterruptedException {
+    Pull publish(FixJobs.Job job, Path repo, FixLoop.Verified proof) throws IOException, InterruptedException, TimeoutException {
         git(repo, null, "add", "--", proof.test(), proof.source());
         var staged = git(repo, null, "diff", "--cached", "--name-only").lines().toList();
         if (staged.size() != 2 || !staged.containsAll(List.of(proof.test(), proof.source())))
@@ -92,7 +93,7 @@ final class FixGit {
         return pull;
     }
 
-    static String git(Path repo, String token, String... args) throws IOException, InterruptedException {
+    static String git(Path repo, String token, String... args) throws IOException, InterruptedException, TimeoutException {
         var cmd = new ArrayList<>(List.of("git", "-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false"));
         cmd.addAll(List.of(args));
         var builder = new ProcessBuilder(cmd).directory(repo.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
@@ -109,7 +110,8 @@ final class FixGit {
         }
         Process process = builder.start();
         try {
-            if (!process.waitFor(180, TimeUnit.SECONDS) || process.exitValue() != 0)
+            if (!process.waitFor(180, TimeUnit.SECONDS)) throw new TimeoutException("Git timed out");
+            if (process.exitValue() != 0)
                 throw new IOException("Git operation failed");
             return new String(process.getInputStream().readNBytes(2048), StandardCharsets.UTF_8).strip();
         } finally {

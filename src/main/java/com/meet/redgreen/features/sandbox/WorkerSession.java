@@ -10,6 +10,14 @@ import java.util.*;
 // One connection per approval. A fresh worker process and host lock span the entire conversation.
 @lombok.extern.slf4j.Slf4j
 public final class WorkerSession implements AutoCloseable {
+    private static final int TEST_TIMEOUT = -1;
+    private static final java.time.Duration SESSION_LIMIT = java.time.Duration.ofHours(2);
+    private final long connectedAt = System.nanoTime();
+
+    public boolean deadlineReached() {
+        return System.nanoTime() - connectedAt >= SESSION_LIMIT.toNanos();
+    }
+
     private final SocketChannel socket;
     private final DataInputStream in;
     private final DataOutputStream out;
@@ -61,7 +69,9 @@ public final class WorkerSession implements AutoCloseable {
         for (var entry : changes.entrySet()) send(entry.getValue(), entry.getKey());
         out.writeUTF("");
         out.flush();
-        return new Result(in.readInt(), in.readUTF());
+        var result = new Result(in.readInt(), in.readUTF());
+        if (result.exit() == TEST_TIMEOUT) throw new java.net.SocketTimeoutException("Sandbox command timed out");
+        return result;
     }
 
     static void serve(Path base, RuntimeCatalog catalog) throws IOException {
@@ -73,7 +83,7 @@ public final class WorkerSession implements AutoCloseable {
             try (var session = new WorkerSession(listener.accept())) {
                 Thread deadline = Thread.startVirtualThread(() -> {
                     try {
-                        Thread.sleep(java.time.Duration.ofHours(2));
+                        Thread.sleep(SESSION_LIMIT);
                         session.close();
                     } catch (InterruptedException ignored) {
                         Thread.currentThread().interrupt();
@@ -118,7 +128,17 @@ public final class WorkerSession implements AutoCloseable {
                     receive(copy.directory, phase == 0 ? 0 : 2);
                     String scope = phase == 0 ? "baseline" : selector.isEmpty() ? "suite" : "single";
                     log.info("run={} step=TEST sequence={} scope={} state=started", run, phase + 1, scope);
-                    int exit = sandbox.test(config, copy.directory, selector.isEmpty() ? null : selector);
+                    int exit;
+                    try {
+                        exit = sandbox.test(config, copy.directory, selector.isEmpty() ? null : selector);
+                    } catch (com.meet.redgreen.error.AppException.Internal e) {
+                        if (e.getCause() instanceof java.util.concurrent.TimeoutException) {
+                            out.writeInt(TEST_TIMEOUT);
+                            out.writeUTF("");
+                            out.flush();
+                        }
+                        throw e;
+                    }
                     log.info("run={} step=TEST sequence={} scope={} state=completed exit={}", run, phase + 1, scope, exit);
                     out.writeInt(exit);
                     out.writeUTF(sandbox.diagnostics());
