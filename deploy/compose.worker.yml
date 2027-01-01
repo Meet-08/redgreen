@@ -1,0 +1,13 @@
+# Add to compose.prod.yml only on the single-host worker deployment.
+services:
+  backend:
+    group_add:
+      - "${RG_PUBLISH_GID:?Set RG_PUBLISH_GID to the host rgpublish group ID}"
+    environment:
+      redgreen.worker.approvals-directory: /run/redgreen-approvals
+    volumes:
+      - type: bind
+        source: /var/lib/redgreen-worker/approvals
+        target: /run/redgreen-approvals
+        bind:
+          create_host_path: false

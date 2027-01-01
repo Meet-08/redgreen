@@ -1,0 +1,31 @@
+[Unit]
+Description=RedGreen isolated verification %i
+Requires=redgreen-worker-firewall.service user@WORKER_UID.service
+After=redgreen-worker-firewall.service user@WORKER_UID.service
+RequiresMountsFor=/var/lib/redgreen-worker
+
+[Service]
+Type=oneshot
+User=rgworker
+Group=rgworker
+Slice=user-WORKER_UID.slice
+Environment=HOME=/var/lib/redgreen-worker/home
+ExecStart=/bin/bash /opt/redgreen-worker/worker.sh %i
+ExecStopPost=-/bin/bash /opt/redgreen-worker/worker.sh cleanup
+TimeoutStartSec=90min
+TimeoutStopSec=60
+SuccessExitStatus=0
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/redgreen-worker/state /var/lib/redgreen-worker/tmp
+ReadOnlyPaths=/var/lib/redgreen-worker/approvals
+InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock
+LimitCORE=0

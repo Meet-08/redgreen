@@ -44,7 +44,7 @@ but commit fails, the recipient may get another email. Only committed links work
 Links expire after 24 hours. GET previews an action. POST records APPROVED or
 DISMISSED and invalidates both actions through the incident state. For organization
 projects, sign in as the project creator with an active installation link first.
-Approval stops at APPROVED. The sandbox worker is a separate step.
+Approval sets APPROVED. With the [worker deployment](../deploy/worker/README.md) enabled, the backend publishes a single-use grant for the approved incident and project. A preview or dismissal cannot authorize a run. Snapshot staging and worker dispatch are separate steps.
 
 ## Integration test
 

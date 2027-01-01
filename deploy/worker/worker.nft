@@ -1,0 +1,9 @@
+# The rootless daemon uses a separate network namespace. Filter its host-side sockets.
+add table inet redgreen_worker
+flush table inet redgreen_worker
+table inet redgreen_worker {
+    chain output {
+        type filter hook output priority -100; policy accept;
+        meta skuid WORKER_UID counter reject
+    }
+}
