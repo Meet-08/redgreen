@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
+@lombok.extern.slf4j.Slf4j
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/v1/approvals")
@@ -31,6 +32,11 @@ class ApprovalController {
     @PostMapping("/{token}")
     ResponseEntity<String> submit(@PathVariable String token, @AuthenticationPrincipal SessionPrincipal actor) {
         var decision = approvals.consume(hash(token), actor == null ? null : actor.userId());
+        if ("APPROVE".equals(decision.action())) {
+            log.info("run={} incident={} step=HUMAN_APPROVAL state=approved", decision.approvalId(), decision.incident());
+        } else {
+            log.info("incident={} step=HUMAN_APPROVAL state=dismissed", decision.incident());
+        }
         return page("pages/approval-result.jte", decision);
     }
 

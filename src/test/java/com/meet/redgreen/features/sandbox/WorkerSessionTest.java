@@ -1,6 +1,9 @@
 package com.meet.redgreen.features.sandbox;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -15,8 +18,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class WorkerSessionTest {
-    @Test @Timeout(20)
-    void transfersApprovedBaselineAndIsolatesOverlays(@TempDir Path base) throws Exception {
+    @Test @Timeout(20) @ExtendWith(OutputCaptureExtension.class)
+    void transfersApprovedBaselineAndIsolatesOverlays(@TempDir Path base, CapturedOutput output) throws Exception {
         UUID run = UUID.randomUUID(), incident = UUID.randomUUID(), project = UUID.randomUUID();
         var approvals = Files.createDirectory(base.resolve("approvals"));
         Files.createDirectory(base.resolve("state"));
@@ -67,6 +70,11 @@ class WorkerSessionTest {
                 assertEquals(0, client.test("", Map.of()).exit());
             }
             assertTrue(future.get());
+            String log = output.getAll();
+            assertTrue(log.contains("run=" + run + " step=APPROVAL_GRANT state=consumed"));
+            assertTrue(log.contains("run=" + run + " step=TEST sequence=2 scope=single state=completed exit=1"));
+            assertTrue(log.contains("run=" + run + " step=WORKER state=closed"));
+            assertFalse(log.contains("diagnostic"));
             assertTrue(Files.isDirectory(base.resolve("state").resolve(run.toString())));
         }
     }

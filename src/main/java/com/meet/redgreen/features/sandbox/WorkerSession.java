@@ -8,6 +8,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.*;
 
 // One connection per approval. A fresh worker process and host lock span the entire conversation.
+@lombok.extern.slf4j.Slf4j
 public final class WorkerSession implements AutoCloseable {
     private final SocketChannel socket;
     private final DataInputStream in;
@@ -94,12 +95,15 @@ public final class WorkerSession implements AutoCloseable {
         UUID incident = UUID.fromString(in.readUTF());
         UUID project = UUID.fromString(in.readUTF());
         var grant = new RunApproval(base.resolve("approvals"), base.resolve("state"), run, incident);
+        log.info("run={} step=SNAPSHOT state=receiving", run);
         try (var baseline = new WorkspaceCopy(base)) {
             receive(baseline.directory, 30000);
             Path manifest = baseline.directory.resolve("red-green.agent.yml");
             if (Files.size(manifest) > AgentConfigParser.MAX_BYTES) throw new IOException("Manifest too large");
             var config = new AgentConfigParser(catalog).parse(Files.readString(manifest));
+            log.info("run={} step=MANIFEST state=validated", run);
             grant.claim(project);
+            log.info("run={} step=APPROVAL_GRANT state=consumed", run);
             out.writeUTF(config.sourceRoot());
             out.writeUTF(config.testRoot());
             out.writeUTF(String.join(" ", config.commands().get("test_single")));
@@ -112,12 +116,20 @@ public final class WorkerSession implements AutoCloseable {
                 try (var copy = new WorkspaceCopy(baseline.directory)) {
                     copy.prepare();
                     receive(copy.directory, phase == 0 ? 0 : 2);
+                    String scope = phase == 0 ? "baseline" : selector.isEmpty() ? "suite" : "single";
+                    log.info("run={} step=TEST sequence={} scope={} state=started", run, phase + 1, scope);
                     int exit = sandbox.test(config, copy.directory, selector.isEmpty() ? null : selector);
+                    log.info("run={} step=TEST sequence={} scope={} state=completed exit={}", run, phase + 1, scope, exit);
                     out.writeInt(exit);
                     out.writeUTF(sandbox.diagnostics());
                     out.flush();
                 }
             }
+        } catch (IOException | RuntimeException ex) {
+            log.warn("run={} step=WORKER state=failed error={}", run, ex.getClass().getSimpleName());
+            throw ex;
+        } finally {
+            log.info("run={} step=WORKER state=closed", run);
         }
     }
 

@@ -34,9 +34,10 @@ final class FixLoop {
             + "syntaxerror|modulenotfounderror|error collecting|command not found|could not resolve");
 
     static Verified run(Path repo, Roots roots, String incident, WorkerSession worker, Agents agents,
-                        Consumer<String> frozen, FixPhase.Progress progress) throws IOException {
+                        Consumer<String> frozen, FixPhase.Trace progress) throws IOException {
         progress.update(FixPhase.BASELINE, null, null);
         Result baseline = worker.test("", Map.of());
+        progress.result(baseline.exit() == 0 ? "passed" : "failed", baseline.exit());
         var sources = sources(repo, roots, incident);
         if (sources.isEmpty()) throw new IOException("No eligible source");
         String context = clean(incident) + "\nWorkspace " + roots.source() + " tests " + roots.tests()
@@ -49,51 +50,66 @@ final class FixLoop {
                     || !WorkerSession.validSelector(test.selector()) || test.expectedFailure() == null
                     || test.expectedFailure().strip().length() < 5 || test.expectedFailure().length() > 200
                     || Files.exists(repo.resolve(test.path()), LinkOption.NOFOLLOW_LINKS)) {
+                progress.outcome("rejected");
                 feedback = "\nInvalid test. Use a new file under the test root and a single selector.";
                 continue;
             }
             Path file = repo.resolve(test.path());
             Files.createDirectories(file.getParent());
             Files.writeString(file, test.content(), StandardOpenOption.CREATE_NEW);
+            progress.outcome("staged");
             progress.update(FixPhase.REPRODUCE, red + 1, baseline.exit());
             Result result = worker.test(test.selector(), Map.of(test.path(), file));
             String output = clean(result.output());
             if (result.exit() != 1 || !output.contains(test.expectedFailure().strip())
                     || !FAILURE.matcher(output).find() || INVALID.matcher(output).find()) {
+                progress.result("not_reproduced", result.exit());
                 Files.delete(file);
                 feedback = "\nPrevious test did not reproduce the expected failure. Exit " + result.exit() + "\n" + output;
                 continue;
             }
+            progress.result("reproduced", result.exit());
             frozen.accept(test.path());
+            progress.frozen();
             String greenContext = context + "\nFrozen test\n" + test.content() + "\nFailure\n" + output;
             feedback = "";
             for (int green = 0; green < 3; green++) {
                 progress.update(FixPhase.GREEN, green + 1, baseline.exit());
                 Patch patch = agents.green(greenContext + feedback);
                 if (patch == null || !sources.containsKey(patch.path()) || !body(patch.content()) || patch.content().contains("[REDACTED]")) {
+                    progress.outcome("rejected");
                     feedback = "\nChoose one of the listed source files.";
                     continue;
                 }
                 Path source = repo.resolve(patch.path());
                 String original = Files.readString(source);
-                if (original.equals(patch.content())) continue;
+                if (original.equals(patch.content())) {
+                    progress.outcome("unchanged");
+                    continue;
+                }
                 Files.writeString(source, patch.content());
+                progress.outcome("staged");
                 var changes = Map.of(test.path(), file, patch.path(), source);
                 progress.update(FixPhase.REGRESSION, green + 1, baseline.exit());
                 Result single = worker.test(test.selector(), changes);
                 Result last = single;
                 if (single.exit() == 0 && !INVALID.matcher(single.output()).find()) {
+                    progress.result("passed", single.exit());
                     progress.update(FixPhase.SUITE, green + 1, baseline.exit());
                     last = worker.test("", changes);
                     if (last.exit() == 0 && !INVALID.matcher(last.output()).find()) {
+                        progress.result("passed", last.exit());
                         return new Verified(test.path(), patch.path(), baseline.exit());
                     }
                 }
+                progress.result("failed", last.exit());
                 Files.writeString(source, original);
                 feedback = (single.exit() == 0 ? "\nSuite failed\n" : "\nRegression failed\n") + clean(last.output());
             }
+            progress.outcome("attempts_exhausted");
             throw new IOException("Green attempts exhausted");
         }
+        progress.outcome("attempts_exhausted");
         throw new IOException("Red attempts exhausted");
     }
 

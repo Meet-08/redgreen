@@ -4,6 +4,9 @@ import com.meet.redgreen.features.sandbox.WorkerSession;
 import com.meet.redgreen.features.sandbox.WorkerSession.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -15,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class FixLoopTest {
+    private final UUID runId = UUID.randomUUID();
     @TempDir Path repo;
     private final WorkerSession worker = mock(WorkerSession.class);
     private final FixLoop.Agents agents = mock(FixLoop.Agents.class);
@@ -34,7 +38,26 @@ class FixLoopTest {
 
     private FixLoop.Verified run() throws IOException {
         return FixLoop.run(repo, new Roots("src", "tests", "gradle test --tests {test}", ""),
-                "Service.java", worker, agents, frozen::add, (phase, attempt, baseline) -> phases.add(phase));
+                "Service.java", worker, agents, frozen::add,
+                new FixPhase.Trace(runId, (phase, attempt, baseline) -> phases.add(phase)));
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void logsOutcomesWithRunIdWithoutRepositoryContent(CapturedOutput output) throws IOException {
+        var rejected = new Result(1, "FAILED unrelated private-diagnostics");
+        when(worker.test(anyString(), anyMap())).thenReturn(pass, rejected, fail, fail, pass, fail, pass, pass);
+        run();
+        String log = output.getAll();
+        for (String event : List.of("BASELINE attempt=1 state=passed exit=0", "RED attempt=1 state=staged",
+                "REPRODUCE attempt=1 state=not_reproduced exit=1", "REPRODUCE attempt=2 state=reproduced exit=1",
+                "FREEZE_TEST state=completed", "GREEN attempt=1 state=staged", "REGRESSION attempt=1 state=failed exit=1",
+                "SUITE attempt=2 state=failed exit=1", "SUITE attempt=3 state=passed exit=0")) {
+            assertTrue(log.contains("run=" + runId + " step=" + event), event);
+        }
+        for (String withheld : List.of("private-diagnostics", "NullPointerException", source, test, "original", "frozen")) {
+            assertFalse(log.contains(withheld));
+        }
     }
 
     @Test void retriesBothLoopsAndRestoresOriginalOnEveryRejectedPatch() throws IOException {

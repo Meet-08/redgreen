@@ -1,7 +1,11 @@
 package com.meet.redgreen.features.fix;
 
 import com.meet.redgreen.features.github.GitHubAppService;
+import com.meet.redgreen.error.AppException;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
@@ -12,11 +16,25 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 
 @Component
+@ConditionalOnProperty(name = "redgreen.worker.socket")
+@Slf4j
 final class FixGit {
     private final GitHubAppService app;
     private final RestClient api;
 
-    FixGit(GitHubAppService app, @Qualifier("githubApiRestClient") RestClient api) {
+    private final String commitName;
+    private final String commitEmail;
+
+    FixGit(GitHubAppService app, @Qualifier("githubApiRestClient") RestClient api,
+           @Value("${app.github.commit-name}") String commitName,
+           @Value("${app.github.commit-email}") String commitEmail) {
+        AppException.require(commitName, "app.github.commit-name");
+        AppException.require(commitEmail, "app.github.commit-email (GIT_COMMIT_EMAIL)");
+        if (commitName.matches("(?s).*[<>\\p{Cntrl}].*") || !commitEmail.matches("[^@<>\\s\\p{Cntrl}]+@[^@<>\\s\\p{Cntrl}]+")) {
+            throw new AppException.BadRequest("Invalid Git commit identity");
+        }
+        this.commitName = commitName.strip();
+        this.commitEmail = commitEmail;
         this.app = app;
         this.api = api;
     }
@@ -53,10 +71,15 @@ final class FixGit {
             if (!git(repo, null, "hash-object", "--no-filters", "--", path)
                     .equals(git(repo, null, "rev-parse", ":" + path))) throw new IOException("Content transformed");
         }
-        git(repo, null, "-c", "user.name=RedGreen", "-c", "user.email=redgreen@users.noreply.github.com",
+        log.info("run={} step=COMMIT state=started", job.run());
+        git(repo, null, "-c", "user.useConfigOnly=true", "-c", "user.name=" + commitName, "-c", "user.email=" + commitEmail,
                 "commit", "-q", "-m", "feat: fix incident " + job.incident() + " with regression coverage");
+        log.info("run={} step=COMMIT state=completed", job.run());
+        log.info("run={} step=PUSH state=started", job.run());
         String token = token(job, true);
         git(repo, token, "push", "origin", "HEAD:refs/heads/" + job.branch());
+        log.info("run={} step=PUSH state=completed", job.run());
+        log.info("run={} step=OPEN_PR state=started", job.run());
         Pull pull = api.post().uri("/repos/" + job.repo() + "/pulls")
                 .headers(h -> h.setBearerAuth(token))
                 .body(Map.of("head", job.branch(), "base", job.base(),
@@ -65,6 +88,7 @@ final class FixGit {
                                 + "then passed. Full suite passed. Please review both changes."))
                 .retrieve().body(Pull.class);
         if (pull == null || pull.number() <= 0) throw new IOException("Missing pull request");
+        log.info("run={} step=OPEN_PR state=completed pr={}", job.run(), pull.number());
         return pull;
     }
 

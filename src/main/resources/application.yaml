@@ -37,6 +37,8 @@ app:
     enabled: ${TRIAGE_ENABLED:false}
     from: ${SMTP_FROM:${SMTP_USERNAME:}}
   github:
+    commit-name: ${GIT_COMMIT_NAME:RedGreen}
+    commit-email: ${GIT_COMMIT_EMAIL:}
     app-id: ${GITHUB_APP_ID}
     app-slug: ${GITHUB_APP_SLUG:}
     client-id: ${GITHUB_CLIENT_ID}

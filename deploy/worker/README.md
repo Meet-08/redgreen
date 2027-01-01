@@ -32,7 +32,9 @@ The probe needs the built-in Java 25 image. Verify the worker cannot reach the b
 1. Add `deploy/compose.worker.yml` after `deploy/compose.prod.yml` when starting Compose. Set `RG_PUBLISH_GID` to the numeric group ID printed by the installer. The backend writes grants and connects through a read-only mount of the IPC directory. Only the application socket is shared. Docker sockets stay private. The worker has read-only access to that directory. Keep the worker on a different UID from the backend. Verify ACLs after deployment and never mount this directory into a test container.
 2. Remove any legacy `project.*` entries from `/etc/redgreen-worker/policy.properties` (0640 root:rgworker). An empty file uses the built-in image catalog. Optional reviewed image overrides use `runtime.alias=repository@sha256:<digest>`. Escape colons in aliases with a backslash. Manifest changes are validated automatically.
 3. After a human confirms an approval, the backend publishes a grant within the next polling interval (30 seconds). Its filename is the approval row UUID used as the run ID. The four lines contain run ID, incident ID, project ID and approval time in epoch seconds. Grants expire one hour after approval. Never copy a grant into another job or generate one from client input.
-4. After provisioning and probing, run the commands below. The service accepts one connection, holds the existing worker lock through the run, then restarts automatically. Stop it before using the probe or manual mode.
+4. Set GIT_COMMIT_EMAIL in the backend deployment environment to the public address for the Git commit author and committer. Use a GitHub-provided no-reply address belonging to the intended account if appropriate. GIT_COMMIT_NAME defaults to RedGreen. These map to app.github.commit-email and app.github.commit-name. The backend validates them when redgreen.worker.socket is configured. They are independent of the GitHub installation token and SMTP sender. No global Git configuration is changed.
+
+5. After provisioning and probing, run the commands below. The service accepts one connection, holds the existing worker lock through the run, then restarts automatically. Stop it before using the probe or manual mode.
 
 ~~~bash
 sudo systemctl enable --now redgreen-worker@serve.service
@@ -51,6 +53,20 @@ FROM fix_runs ORDER BY created_at DESC LIMIT 5;
 ~~~
 
 Verify the PR contains only the new test and one production file, targets the default branch and remains unmerged. Repeat with a failing unrelated test and confirm no PR appears. The socket session has a two-hour limit. Interrupted active rows time out after three hours. Check GitHub before retrying any ambiguous publication failure. A remote branch or PR may exist if the backend stopped during publication. A new attempt requires fresh approval.
+
+## Verify each step
+
+Copy the run ID from the incident page. From the deployment directory, use your existing Compose project settings to filter both logs for that UUID.
+
+~~~bash
+run_id='replace-with-run-uuid'
+docker compose -f compose.prod.yml -f compose.worker.yml logs --no-color backend | grep -F "run=$run_id "
+sudo journalctl -u redgreen-worker@serve.service --no-pager | grep -F "run=$run_id "
+~~~
+
+The backend records human approval, grant publication, dispatch, checkout, sandbox readiness, baseline, Red generation, reproduction, test freeze, Green generation, regression verification, full suite, publication authorization, commit, push, PR number and cleanup. Look for step=REMEDIATION and the terminal state. A reproduced Red failure has exit=1. A successful regression and suite both have exit=0. Repeated attempts indicate a retry. If publication stops after a completed push, check GitHub before retrying.
+
+The worker records manifest validation, grant consumption and each test invocation with its sequence, scope and exit code. Operational events omit raw test output, source, prompts and credentials. Keep both services at INFO level to see successful steps.
 
 ## Manual snapshot verification
 

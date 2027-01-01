@@ -13,10 +13,10 @@ import java.util.UUID;
 class ApprovalJdbcRepository {
     private final JdbcClient db;
 
-    record Decision(UUID incident, String repo, String action) {}
+    record Decision(UUID approvalId, UUID incident, String repo, String action) {}
 
     private static final String VALID = """
-            SELECT i.id, p.repo_full_name, t.action
+            SELECT t.id AS approval_id, i.id, p.repo_full_name, t.action
             FROM approval_tokens t JOIN incidents i ON i.id = t.incident_id
             JOIN projects p ON p.id = i.project_id
             JOIN github_installations g ON g.id = p.github_installation_id
@@ -34,8 +34,8 @@ class ApprovalJdbcRepository {
 
     private Decision lookup(String hash, UUID actor, String lock) {
         return db.sql(VALID + lock).param("hash", hash).param("actor", actor)
-                .query((r, row) -> new Decision(r.getObject("id", UUID.class), r.getString("repo_full_name"),
-                        r.getString("action")))
+                .query((r, row) -> new Decision(r.getObject("approval_id", UUID.class), r.getObject("id", UUID.class),
+                        r.getString("repo_full_name"), r.getString("action")))
                 .optional().orElseThrow(() -> new AppException.NotFound("Approval"));
     }
 

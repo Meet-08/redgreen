@@ -69,7 +69,7 @@ class TriageTest {
         String token = CryptoUtils.randomTokenBase64Url(32);
         String hash = CryptoUtils.sha256Hex(token);
         String path = "/api/v1/approvals/" + token;
-        var decision = new ApprovalJdbcRepository.Decision(UUID.randomUUID(), "test/<demo>", action);
+        var decision = new ApprovalJdbcRepository.Decision(UUID.randomUUID(), UUID.randomUUID(), "test/<demo>", action);
         when(repository.preview(hash, null)).thenReturn(decision);
         when(repository.consume(hash, null)).thenReturn(decision);
         mvc.perform(get(path)).andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))

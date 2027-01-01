@@ -19,16 +19,18 @@ class FixJobs {
     }
 
     // A crashed backend must never replay a consumed approval or republish an ambiguous PR.
-    void expire() {
-        db.sql("""
+    List<UUID> expire() {
+        return db.sql("""
                 WITH expired AS (
                     UPDATE fix_runs SET status='TIMED_OUT', completed_at=now(), error_reason='Run interrupted or timed out'
                     WHERE status IN ('RUNNING','RED_VERIFIED','GREEN_VERIFIED')
                       AND id=triggered_by_token_id AND started_at < now() - interval '3 hours'
-                    RETURNING incident_id
+                    RETURNING id, incident_id
+                ), closed AS (
+                    UPDATE incidents SET status='FAILED' WHERE status='FIXING' AND id IN (SELECT incident_id FROM expired)
                 )
-                UPDATE incidents SET status='FAILED' WHERE status='FIXING' AND id IN (SELECT incident_id FROM expired)
-                """).update();
+                SELECT id FROM expired
+                """).query(UUID.class).list();
     }
 
     @Transactional

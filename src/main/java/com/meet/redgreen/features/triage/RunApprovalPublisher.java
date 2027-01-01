@@ -68,6 +68,7 @@ class RunApprovalPublisher {
                     Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-r-----"));
                 }
                 Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
+                log.info("run={} incident={} step=APPROVAL_GRANT state=published", run, incident);
             } finally {
                 Files.deleteIfExists(temp);
             }
