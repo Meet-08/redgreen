@@ -48,11 +48,18 @@ Expect a socket owned by rgworker with group rgpublish and mode 0660. Deploy the
 Trigger a test incident with its commit SHA. Verify that no run starts before approval. Confirm the email action and inspect the run in PostgreSQL.
 
 ~~~sql
-SELECT id, status, base_commit_sha, test_file_path, green_test_output, error_reason, pr_url
+SELECT id, status, base_commit_sha, test_file_path, green_test_output, error_reason, pr_url,
+       pr_email_attempts, pr_email_sent_at, pr_email_due_at
 FROM fix_runs ORDER BY created_at DESC LIMIT 5;
 ~~~
 
 Verify the PR contains only the new test and one production file, targets the default branch and remains unmerged. Repeat with a failing unrelated test and confirm no PR appears. The socket session has a two-hour limit. Interrupted active rows time out after three hours. Check GitHub before retrying any ambiguous publication failure. A remote branch or PR may exist if the backend stopped during publication. A new attempt requires fresh approval.
+
+## Verify the review email
+
+For a newly opened PR, check the project's alert inbox for a review request. It uses the approval SMTP settings. Set FRONTEND_URL to the public RedGreen address so the incident link opens correctly. Verify that the GitHub link opens the expected PR. Existing PRs are not backfilled.
+
+The backend checks for queued mail every five seconds. Search its logs for step=PR_EMAIL and the run ID. A sent state means SMTP accepted the message. Delivery errors retry after one minute for up to five attempts without rerunning the fix. A crashed sender's lease expires after five minutes. If SMTP accepted mail before the backend recorded success, recovery can deliver a duplicate.
 
 ## Verify each step
 

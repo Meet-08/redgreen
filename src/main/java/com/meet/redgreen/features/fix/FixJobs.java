@@ -96,12 +96,51 @@ class FixJobs {
                 .param("proof", "Baseline exit " + proof.baseline() + ", regression and full suite passed").update() == 1;
     }
 
+    static final int MAX_EMAIL_ATTEMPTS = 5;
+
+    record PullNotice(UUID run, UUID incident, String repo, int number, String email, int attempt) {
+        @Override public String toString() { return "PullNotice[" + run + "]"; }
+    }
+
+    // Lease a committed notification without holding a DB connection during SMTP.
+    Optional<PullNotice> claimNotice() {
+        return db.sql("""
+                WITH pending AS (
+                    SELECT f.id, p.alert_email, p.repo_full_name
+                    FROM fix_runs f JOIN incidents i ON i.id=f.incident_id
+                    JOIN projects p ON p.id=i.project_id
+                    JOIN github_installations g ON g.id=p.github_installation_id
+                    WHERE f.status='PR_OPENED' AND f.pr_email_due_at <= now()
+                      AND f.pr_email_sent_at IS NULL AND f.pr_email_attempts < :maxAttempts
+                      AND p.is_active AND g.status='ACTIVE'
+                      AND f.pr_url=concat('https://github.com/', p.repo_full_name, '/pull/', f.pr_number)
+                    ORDER BY f.pr_email_due_at, f.id LIMIT 1 FOR UPDATE OF f SKIP LOCKED
+                )
+                UPDATE fix_runs f SET pr_email_attempts=f.pr_email_attempts+1,
+                    pr_email_due_at=now() + interval '5 minutes'
+                FROM pending WHERE f.id=pending.id
+                RETURNING f.id, f.incident_id, pending.repo_full_name, f.pr_number,
+                          pending.alert_email, f.pr_email_attempts
+                """).param("maxAttempts", MAX_EMAIL_ATTEMPTS).query((r, n) -> new PullNotice(r.getObject(1, UUID.class), r.getObject(2, UUID.class),
+                r.getString(3), r.getInt(4), r.getString(5), r.getInt(6))).optional();
+    }
+
+    boolean recordDelivery(PullNotice notice, boolean sent) {
+        return db.sql("""
+                UPDATE fix_runs SET pr_email_sent_at=CASE WHEN :sent THEN now() END,
+                    pr_email_due_at=CASE WHEN NOT :sent AND pr_email_attempts < :maxAttempts THEN now() + interval '1 minute' END
+                WHERE id=:run AND pr_email_attempts=:attempt AND pr_email_sent_at IS NULL
+                """).param("run", notice.run()).param("attempt", notice.attempt())
+                .param("sent", sent).param("maxAttempts", MAX_EMAIL_ATTEMPTS).update() == 1;
+    }
+
     @Transactional
     public void finish(Job j, FixGit.Pull pull, String failure) {
         String status = pull == null ? "FAILED" : "PR_OPENED";
         int updated = db.sql("""
                 UPDATE fix_runs SET status=:status, completed_at=now(), error_reason=:reason,
-                  pr_number=:number, pr_url=:url, pr_status=:state
+                  pr_number=:number, pr_url=:url, pr_status=:state,
+                  pr_email_due_at=CASE WHEN :status='PR_OPENED' THEN now() END
                 WHERE id=:run AND status IN ('RUNNING','RED_VERIFIED','GREEN_VERIFIED')
                 """).param("run", j.run()).param("status", status).param("reason", failure)
                 .param("number", pull == null ? null : pull.number()).param("state", pull == null ? null : "OPEN")
