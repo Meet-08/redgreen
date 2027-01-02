@@ -10,15 +10,26 @@ RedGreen **never** merges PRs, force-pushes, or modifies `.github/workflows`.
 
 ## How It Works
 
-```text
-  Your App
-    ├── POST /v1/logs|traces|metrics (X-RedGreen-Key) ──► Caddy OTLP Proxy ──► OpenObserve (:5080 private)
-    └── POST /api/v1/errors (X-RedGreen-Key) ───────────► RedGreen Backend ◄──► PostgreSQL 16
-                                                               │      │
-                                                Approval Email │      │ Unix Socket IPC + Grant Dir
-                                                (One-Time Link)▼      ▼
-                                                            Human    Isolated Worker (rgworker)
-                                                           (JTE UI)  rootless Docker + gVisor (runsc)
+```mermaid
+flowchart LR
+    App["Your App"]
+    Caddy["Caddy OTLP Proxy"]
+    O2["OpenObserve (:5080 private)"]
+    Backend["RedGreen Backend"]
+    PG["PostgreSQL 16"]
+    Human["Human (Email / JTE UI)"]
+    Worker["Isolated Worker (rgworker + runsc)"]
+    GH["GitHub (PR)"]
+
+    App -->|"POST /v1/logs, traces, metrics"| Caddy
+    Caddy -->|"Inject o2oi_ + stream"| O2
+    Caddy -.->|"GET /internal/otlp/resolve"| Backend
+    App -->|"POST /api/v1/errors"| Backend
+    Backend <--> PG
+    Backend -->|"Query logs by trace_id"| O2
+    Backend -->|"One-time approval link"| Human
+    Backend -->|"Unix socket + grant file"| Worker
+    Backend -->|"Open PR (redgreen/fix-run)"| GH
 ```
 
 1. **Ingest & Deduplicate** — `POST /api/v1/errors` stores the sanitized error, computes a deterministic SHA-256 fingerprint, and groups repeat occurrences into a single open incident.
