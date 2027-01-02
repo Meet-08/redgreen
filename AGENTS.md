@@ -98,6 +98,8 @@ Keep these five mechanisms strictly separate:
   (`epoch_millis * 1000`), keep port `5080` private, set data retention before prod.
 - **Error ingestion (`POST /api/v1/errors`):** Only `stack_trace` required; strip secrets (`Authorization`, `Cookie`,
   passwords/tokens) from `request_context`; compute deterministic SHA-256 `fingerprint` without waiting for LLM.
-- **Fix sandbox:** Target repos define `.agent.yml` (`runtime`, `test_command`, `source_root`, `test_root`). Trusted
-  worker clones at `commit_sha` with `ghs_`, runs a secretless/network-limited sandbox to emit a diff, then commits,
-  pushes `redgreen/fix-<run_id>`, and opens a PR against `default_branch`.
+- **Fix sandbox:** Target repos define `red-green.agent.yml` (`version: 1`, `runtime`, `workspace.source_root`,
+  `workspace.test_root`, `commands` with allowlisted `test`/`test_single` and optional `setup`/`build`, plus optional
+  `generators`, `services`, `env`, `permissions`, `instructions`). Trusted worker runs an isolated, network-limited
+  `runsc` sandbox; the backend checks out at `commit_sha` with `ghs_`, runs the Red→Green TDD loop, commits, pushes
+  `redgreen/fix-<run_id>`, and opens a PR against `default_branch`. See `docs/agent-yml.md` and `docs/otlp-setup.md`.

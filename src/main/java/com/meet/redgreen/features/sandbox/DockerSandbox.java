@@ -4,7 +4,8 @@ import com.meet.redgreen.error.AppException;
 import lombok.RequiredArgsConstructor;
 
 import java.io.IOException;
-import java.nio.file.Path;
+import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermission;
 import java.time.Duration;
 import java.util.*;
 
@@ -21,6 +22,7 @@ class DockerSandbox {
     int test(AgentConfig config, Path checkout, String selector) {
         try (var phase = new Phase(); var workspace = new WorkspaceCopy(checkout)) {
             workspace.prepare();
+            makeReadable(workspace.directory);
             phase.start(config, workspace.directory);
             for (String step : List.of("setup", "build")) {
                 var command = config.commands().get(step);
@@ -33,6 +35,23 @@ class DockerSandbox {
             return exit;
         } catch (IOException e) {
             throw failure("workspace copy");
+        }
+    }
+
+    private static void makeReadable(Path root) throws IOException {
+        if (!Files.getFileStore(root).supportsFileAttributeView("posix")) return;
+        try (var paths = Files.walk(root)) {
+            for (Path path : paths.toList()) {
+                var perms = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS);
+                perms.add(PosixFilePermission.GROUP_READ);
+                perms.add(PosixFilePermission.OTHERS_READ);
+                if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
+                        || perms.contains(PosixFilePermission.OWNER_EXECUTE)) {
+                    perms.add(PosixFilePermission.GROUP_EXECUTE);
+                    perms.add(PosixFilePermission.OTHERS_EXECUTE);
+                }
+                Files.setPosixFilePermissions(path, perms);
+            }
         }
     }
 

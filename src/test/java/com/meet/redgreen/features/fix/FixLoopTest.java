@@ -137,6 +137,13 @@ class FixLoopTest {
         assertFalse(FixLoop.eligible(path, "."));
     }
 
+    @Test void acceptsRustTestFailureExitCode101() throws IOException {
+        var cargoFail = new Result(101, "test regression ... FAILED NullPointerException");
+        when(worker.test(anyString(), anyMap())).thenReturn(pass, cargoFail, pass, pass);
+        assertEquals(source, run().source());
+        assertEquals(List.of(test), frozen);
+    }
+
     @Test void failingRegressionSkipsSuiteAndStopsAfterThreeAttempts() throws IOException {
         when(worker.test(anyString(), anyMap())).thenReturn(pass, fail);
         assertThrows(IOException.class, this::run);

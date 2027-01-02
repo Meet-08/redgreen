@@ -61,7 +61,7 @@ final class FixLoop {
             progress.update(FixPhase.REPRODUCE, red + 1, baseline.exit());
             Result result = worker.test(test.selector(), Map.of(test.path(), file));
             String output = clean(result.output());
-            if (result.exit() != 1 || !output.contains(test.expectedFailure().strip())
+            if ((result.exit() != 1 && result.exit() != 101) || !output.contains(test.expectedFailure().strip())
                     || !FAILURE.matcher(output).find() || INVALID.matcher(output).find()) {
                 progress.result("not_reproduced", result.exit());
                 Files.delete(file);
